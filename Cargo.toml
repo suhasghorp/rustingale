@@ -16,7 +16,7 @@ members = [
     "crates/rustingale",
 ]
 # A separate package that uses `rustingale` as any outside program would.
-exclude = ["examples"]
+exclude = ["examples", "tools/rustingale-mcp"]
 
 [workspace.package]
 version = "0.1.0"

@@ -1,0 +1,20 @@
+services:
+  rustingale-mcp:
+    build:
+      context: ../..
+      dockerfile: tools/rustingale-mcp/Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      RUST_LOG: info
+      HOST: "0.0.0.0"
+      PORT: "8080"
+      MCP_MAX_CONCURRENT_JOBS: "4"
+      MCP_ALLOWED_HOSTS: "*"
+      # Leave MCP_GATEWAY_SECRET unset locally; set behind Azure APIM
+    healthcheck:
+      test: ["CMD", "/app/rustingale-mcp", "--healthcheck"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

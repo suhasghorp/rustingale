@@ -1,7 +1,9 @@
 # Build artifacts
 /target
 /examples/target
+/tools/rustingale-mcp/target
 Cargo.lock
+!tools/rustingale-mcp/Cargo.lock
 
 # Reference C++ QuantLib repository & oracle build
 /reference/

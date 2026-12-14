@@ -1,0 +1,70 @@
+[package]
+name = "rustingale-mcp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "BSD-3-Clause"
+description = "Pure-Rust MCP server exposing Rustingale quantitative finance workflows"
+publish = false
+
+# Excluded from the root library workspace (mirrors `examples/`).
+[workspace]
+
+[dependencies]
+rustingale = { path = "../../crates/rustingale" }
+rmcp = { version = "3.13", features = [
+    "server",
+    "macros",
+    "chrono",
+    "transport-io",
+    "transport-streamable-http-server",
+] }
+schemars = { version = "1.0", features = ["chrono04"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+tokio = { version = "1", features = ["full"] }
+axum = "0.8"
+tower = "0.5"
+tower-http = { version = "0.6", features = ["trace"] }
+tower_governor = "0.8"
+dashmap = "6"
+uuid = { version = "1", features = ["v4"] }
+subtle = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[dev-dependencies]
+jsonschema = "0.66"
+http-body-util = "0.1"
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+panic_in_result_fn = "warn"
+module_name_repetitions = "allow"
+many_single_char_names = "allow"
+similar_names = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_precision_loss = "allow"
+cast_possible_wrap = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+doc_markdown = "allow"
+unreadable_literal = "allow"
+excessive_precision = "allow"
+too_many_lines = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.test]
+opt-level = 3
