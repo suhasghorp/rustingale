@@ -1,0 +1,80 @@
+
+Today: Tuesday, May 23rd, 2006
+Settlement date: Thursday, May 25th, 2006
+
+Test FRA construction, NPV calculation, and FRA purchase
+
+3m Term FRA, Months to Start: 1
+strike FRA rate: 3.000000 %
+FRA 3m forward rate: 3.000000 % Actual/360 simple compounding
+FRA market quote: 3.000000 %
+FRA amount [should be zero]: -1.2776e-13
+FRA NPV [should be zero]: -1.27421e-13
+
+3m Term FRA, Months to Start: 2
+strike FRA rate: 3.100000 %
+FRA 3m forward rate: 3.100000 % Actual/360 simple compounding
+FRA market quote: 3.100000 %
+FRA amount [should be zero]: -6.66612e-13
+FRA NPV [should be zero]: -6.63245e-13
+
+3m Term FRA, Months to Start: 3
+strike FRA rate: 3.200000 %
+FRA 3m forward rate: 3.200000 % Actual/360 simple compounding
+FRA market quote: 3.200000 %
+FRA amount [should be zero]: -5.39043e-13
+FRA NPV [should be zero]: -5.34941e-13
+
+3m Term FRA, Months to Start: 6
+strike FRA rate: 3.300000 %
+FRA 3m forward rate: 3.300000 % Actual/360 simple compounding
+FRA market quote: 3.300000 %
+FRA amount [should be zero]: 1.79361e-14
+FRA NPV [should be zero]: 1.76522e-14
+
+3m Term FRA, Months to Start: 9
+strike FRA rate: 3.400000 %
+FRA 3m forward rate: 3.400000 % Actual/360 simple compounding
+FRA market quote: 3.400000 %
+FRA amount [should be zero]: 1.25212e-14
+FRA NPV [should be zero]: 1.2221e-14
+
+
+
+Now take a 100 basis-point upward shift in FRA quotes and examine NPV
+
+3m Term FRA, 100 notional, Months to Start = 1
+strike FRA rate: 3.000000 %
+FRA 3m forward rate: 4.000000 % Actual/360 simple compounding
+FRA market quote: 4.000000 %
+FRA amount [should be positive]: 0.25297
+FRA NPV [should be positive]: 0.252076
+
+3m Term FRA, 100 notional, Months to Start = 2
+strike FRA rate: 3.100000 %
+FRA 3m forward rate: 4.100000 % Actual/360 simple compounding
+FRA market quote: 4.100000 %
+FRA amount [should be positive]: 0.252906
+FRA NPV [should be positive]: 0.251206
+
+3m Term FRA, 100 notional, Months to Start = 3
+strike FRA rate: 3.200000 %
+FRA 3m forward rate: 4.200000 % Actual/360 simple compounding
+FRA market quote: 4.200000 %
+FRA amount [should be positive]: 0.258279
+FRA NPV [should be positive]: 0.255665
+
+3m Term FRA, 100 notional, Months to Start = 6
+strike FRA rate: 3.300000 %
+FRA 3m forward rate: 4.300000 % Actual/360 simple compounding
+FRA market quote: 4.300000 %
+FRA amount [should be positive]: 0.252778
+FRA NPV [should be positive]: 0.247506
+
+3m Term FRA, 100 notional, Months to Start = 9
+strike FRA rate: 3.400000 %
+FRA 3m forward rate: 4.400000 % Actual/360 simple compounding
+FRA market quote: 4.400000 %
+FRA amount [should be positive]: 0.249997
+FRA NPV [should be positive]: 0.242151
+

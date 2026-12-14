@@ -1,0 +1,11 @@
+--- a/ql/experimental/mcbasket/longstaffschwartzmultipathpricer.cpp
++++ b/ql/experimental/mcbasket/longstaffschwartzmultipathpricer.cpp
+@@ -132,7 +132,7 @@
+                     price = exercise;
+                 }
+                 else {
+-                    if (!coeff_[i].empty() && exercise > lowerBounds_[i]) {
++                    if (!coeff_[i].empty() && exercise > lowerBounds_[i + 1]) {
+                         
+                         Real continuationValue = 0.0;
+                         for (Size l = 0; l < v_.size(); ++l) {

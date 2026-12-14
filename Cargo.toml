@@ -1,0 +1,98 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/rustingale-core",
+    "crates/rustingale-time",
+    "crates/rustingale-math",
+    "crates/rustingale-currencies",
+    "crates/rustingale-termstructures",
+    "crates/rustingale-indexes",
+    "crates/rustingale-cashflows",
+    "crates/rustingale-methods",
+    "crates/rustingale-models",
+    "crates/rustingale-instruments",
+    "crates/rustingale-engines",
+    "crates/rustingale-experimental",
+    "crates/rustingale",
+]
+# A separate package that uses `rustingale` as any outside program would.
+exclude = ["examples"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "BSD-3-Clause"
+repository = "https://github.com/suhasghorp/rustingale"
+
+[workspace.dependencies]
+rustingale-core = { path = "crates/rustingale-core", version = "0.1.0" }
+rustingale-time = { path = "crates/rustingale-time", version = "0.1.0" }
+rustingale-math = { path = "crates/rustingale-math", version = "0.1.0" }
+rustingale-currencies = { path = "crates/rustingale-currencies", version = "0.1.0" }
+rustingale-termstructures = { path = "crates/rustingale-termstructures", version = "0.1.0" }
+rustingale-indexes = { path = "crates/rustingale-indexes", version = "0.1.0" }
+rustingale-cashflows = { path = "crates/rustingale-cashflows", version = "0.1.0" }
+rustingale-methods = { path = "crates/rustingale-methods", version = "0.1.0" }
+rustingale-models = { path = "crates/rustingale-models", version = "0.1.0" }
+rustingale-instruments = { path = "crates/rustingale-instruments", version = "0.1.0" }
+rustingale-engines = { path = "crates/rustingale-engines", version = "0.1.0" }
+rustingale-experimental = { path = "crates/rustingale-experimental", version = "0.1.0" }
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+nalgebra = { version = "0.33", features = ["serde-serialize"] }
+statrs = "0.18"
+libm = "0.2"
+num-complex = { version = "0.4", features = ["serde"] }
+divan = "0.1.21"
+rayon = "1.12"
+
+[workspace.lints.rust]
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"
+redundant_clone = "warn"
+panic_in_result_fn = "warn"
+unwrap_used = "warn"
+# Stricter hygiene lints clean workspace-wide
+rc_buffer = "warn"
+string_add = "warn"
+wildcard_imports = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+# Allow standard quant/math style conventions
+module_name_repetitions = "allow"
+many_single_char_names = "allow"
+similar_names = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_precision_loss = "allow"
+cast_possible_wrap = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+doc_markdown = "allow"
+return_self_not_must_use = "allow"
+unreadable_literal = "allow"
+excessive_precision = "allow"
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"
+unused_workspace_dependencies = "warn"
+unused_workspace_package_fields = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[profile.test]
+# Monte Carlo test suites (market models, callables) are ~20x slower unoptimised.
+opt-level = 3

@@ -1,0 +1,28 @@
+[package]
+name = "rustingale-indexes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Interest-rate, inflation, swap, BMA, and equity indexes with FixingHistory for Rustingale"
+
+[features]
+default = []
+serde = [
+    "dep:serde",
+    "rustingale-core/serde",
+    "rustingale-time/serde",
+    "rustingale-currencies/serde",
+    "rustingale-termstructures/serde",
+]
+
+[dependencies]
+rustingale-core.workspace = true
+rustingale-time.workspace = true
+rustingale-currencies.workspace = true
+rustingale-termstructures.workspace = true
+serde = { workspace = true, optional = true }
+
+[lints]
+workspace = true

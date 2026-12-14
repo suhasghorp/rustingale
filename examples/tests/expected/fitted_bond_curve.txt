@@ -1,0 +1,194 @@
+
+Today's date: December 14th, 2026
+Bonds' settlement date: December 14th, 2026
+Calculating fit for 15 bonds.....
+
+(a) exponential splines
+reference date : December 14th, 2026
+number of iterations : 3032
+
+(b) simple polynomial
+reference date : December 14th, 2026
+number of iterations : 262
+
+(c) Nelson-Siegel
+reference date : December 14th, 2026
+number of iterations : 1229
+
+(d) cubic B-splines
+reference date : December 14th, 2026
+number of iterations : 734
+
+(e) Svensson
+reference date : December 14th, 2026
+number of iterations : 3803
+
+(f) Nelson-Siegel spread
+reference date : December 14th, 2026
+number of iterations : 1506
+
+(g) exponential splines, fixed kappa
+reference date : December 14th, 2026
+number of iterations : 1629
+
+(h) natural cubic splines
+reference date : December 14th, 2026
+number of iterations : 479
+
+Output par rates for each curve. In this case, 
+par rates should equal coupons for these par bonds.
+
+ tenor | coupon | bstrap |    (a) |    (b) |    (c) |    (d) |    (e) |    (f) |    (g) |    (h)
+ 2.000 |  2.000 |  2.000 |  2.000 |  2.010 |  2.060 |  1.770 |  2.008 |  2.060 |  2.000 |  2.067
+ 4.006 |  2.250 |  2.250 |  2.250 |  2.257 |  2.266 |  2.398 |  2.225 |  2.266 |  2.251 |  2.216
+ 6.000 |  2.500 |  2.500 |  2.499 |  2.501 |  2.484 |  2.657 |  2.511 |  2.484 |  2.500 |  2.445
+ 8.000 |  2.750 |  2.750 |  2.750 |  2.746 |  2.716 |  2.748 |  2.771 |  2.716 |  2.750 |  2.723
+10.003 |  3.000 |  3.000 |  3.001 |  2.993 |  2.960 |  2.905 |  3.013 |  2.960 |  3.000 |  3.013
+12.000 |  3.250 |  3.250 |  3.250 |  3.241 |  3.214 |  3.195 |  3.248 |  3.214 |  3.250 |  3.296
+14.000 |  3.500 |  3.500 |  3.500 |  3.490 |  3.477 |  3.521 |  3.486 |  3.477 |  3.500 |  3.543
+16.003 |  3.750 |  3.750 |  3.750 |  3.743 |  3.746 |  3.796 |  3.731 |  3.746 |  3.750 |  3.732
+18.000 |  4.000 |  4.000 |  4.000 |  3.996 |  4.017 |  4.016 |  3.984 |  4.017 |  4.000 |  3.907
+20.000 |  4.250 |  4.250 |  4.250 |  4.251 |  4.286 |  4.232 |  4.245 |  4.286 |  4.250 |  4.164
+22.000 |  4.500 |  4.500 |  4.500 |  4.507 |  4.548 |  4.478 |  4.510 |  4.548 |  4.500 |  4.563
+24.000 |  4.750 |  4.750 |  4.750 |  4.761 |  4.797 |  4.745 |  4.772 |  4.797 |  4.750 |  5.075
+26.006 |  5.000 |  5.000 |  5.001 |  5.012 |  5.029 |  5.015 |  5.025 |  5.029 |  5.000 |  5.304
+28.000 |  5.250 |  5.250 |  5.250 |  5.254 |  5.236 |  5.267 |  5.258 |  5.236 |  5.250 |  5.195
+30.000 |  5.500 |  5.500 |  5.500 |  5.485 |  5.416 |  5.485 |  5.464 |  5.416 |  5.500 |  5.091
+
+
+
+Now add 23 months to today. Par rates should be 
+automatically recalculated because today's date 
+changes.  Par rates will NOT equal coupons (YTM 
+will, with the correct compounding), but the 
+piecewise yield curve par rates can be used as 
+a benchmark for correct par rates.
+
+(a) exponential splines
+reference date : November 14th, 2028
+number of iterations : 1065
+
+(b) simple polynomial
+reference date : November 14th, 2028
+number of iterations : 262
+
+(c) Nelson-Siegel
+reference date : November 14th, 2028
+number of iterations : 1040
+
+(d) cubic B-splines
+reference date : November 14th, 2028
+number of iterations : 564
+
+(e) Svensson
+reference date : November 14th, 2028
+number of iterations : 2670
+
+(f) Nelson-Siegel spread
+reference date : November 14th, 2028
+number of iterations : 1030
+
+(g) exponential spline, fixed kappa
+reference date : November 14th, 2028
+number of iterations : 908
+
+(h) natural cubic splines
+reference date : November 14th, 2028
+number of iterations : 423
+
+
+
+ tenor | coupon | bstrap |    (a) |    (b) |    (c) |    (d) |    (e) |    (f) |    (g) |    (h)
+ 0.083 |  2.000 |  1.964 |  1.969 |  1.983 |  2.025 |  1.310 |  1.964 |  2.025 |  1.966 |  2.111
+ 2.089 |  2.250 |  2.248 |  2.242 |  2.249 |  2.256 |  2.335 |  2.235 |  2.256 |  2.244 |  2.221
+ 4.083 |  2.500 |  2.499 |  2.496 |  2.496 |  2.481 |  2.908 |  2.529 |  2.481 |  2.498 |  2.401
+ 6.083 |  2.750 |  2.749 |  2.749 |  2.743 |  2.716 |  3.013 |  2.765 |  2.716 |  2.750 |  2.678
+ 8.086 |  3.000 |  2.999 |  3.001 |  2.991 |  2.963 |  2.949 |  2.996 |  2.963 |  3.001 |  2.994
+10.083 |  3.250 |  3.249 |  3.251 |  3.239 |  3.217 |  3.053 |  3.232 |  3.217 |  3.250 |  3.290
+12.083 |  3.500 |  3.499 |  3.501 |  3.490 |  3.479 |  3.403 |  3.477 |  3.479 |  3.500 |  3.545
+14.086 |  3.750 |  3.749 |  3.751 |  3.743 |  3.746 |  3.804 |  3.731 |  3.746 |  3.750 |  3.770
+16.083 |  4.000 |  4.000 |  3.999 |  3.997 |  4.014 |  4.089 |  3.990 |  4.014 |  3.999 |  3.973
+18.083 |  4.250 |  4.250 |  4.249 |  4.252 |  4.280 |  4.268 |  4.254 |  4.280 |  4.249 |  4.186
+20.083 |  4.500 |  4.500 |  4.498 |  4.507 |  4.541 |  4.454 |  4.517 |  4.541 |  4.499 |  4.452
+22.083 |  4.750 |  4.750 |  4.748 |  4.761 |  4.790 |  4.718 |  4.776 |  4.790 |  4.749 |  4.800
+24.089 |  5.000 |  4.999 |  4.999 |  5.012 |  5.025 |  5.014 |  5.024 |  5.025 |  4.999 |  5.218
+26.083 |  5.250 |  5.249 |  5.250 |  5.254 |  5.239 |  5.277 |  5.253 |  5.239 |  5.249 |  5.359
+28.083 |  5.500 |  5.499 |  5.500 |  5.484 |  5.430 |  5.485 |  5.460 |  5.430 |  5.500 |  5.240
+
+
+
+Now add one more month, for a total of two years 
+from the original date. The first instrument is 
+now expired and par rates should again equal 
+coupon values, since clean prices did not change.
+
+(a) exponential splines
+reference date : December 14th, 2028
+number of iterations : 7444
+
+(b) simple polynomial
+reference date : December 14th, 2028
+number of iterations : 264
+
+(c) Nelson-Siegel
+reference date : December 14th, 2028
+number of iterations : 1018
+
+(d) cubic B-splines
+reference date : December 14th, 2028
+number of iterations : 663
+
+(e) Svensson
+reference date : December 14th, 2028
+number of iterations : 3730
+
+(f) Nelson-Siegel spread
+reference date : December 14th, 2028
+number of iterations : 1657
+
+(g) exponential, fixed kappa
+reference date : December 14th, 2028
+number of iterations : 1449
+
+(h) natural cubic splines
+reference date : December 14th, 2028
+number of iterations : 549
+
+ tenor | coupon | bstrap |    (a) |    (b) |    (c) |    (d) |    (e) |    (f) |    (g) |    (h)
+ 2.006 |  2.250 |  2.250 |  2.246 |  2.260 |  2.294 |  2.014 |  2.254 |  2.294 |  2.250 |  2.308
+ 4.000 |  2.500 |  2.500 |  2.501 |  2.504 |  2.508 |  2.659 |  2.483 |  2.508 |  2.500 |  2.465
+ 6.000 |  2.750 |  2.750 |  2.753 |  2.749 |  2.734 |  2.918 |  2.760 |  2.734 |  2.750 |  2.703
+ 8.003 |  3.000 |  3.000 |  3.003 |  2.995 |  2.972 |  2.998 |  3.015 |  2.972 |  3.000 |  2.984
+10.000 |  3.250 |  3.250 |  3.251 |  3.242 |  3.219 |  3.148 |  3.256 |  3.219 |  3.250 |  3.267
+12.000 |  3.500 |  3.500 |  3.499 |  3.491 |  3.476 |  3.442 |  3.495 |  3.476 |  3.500 |  3.533
+14.003 |  3.750 |  3.750 |  3.748 |  3.743 |  3.739 |  3.775 |  3.738 |  3.739 |  3.750 |  3.775
+16.000 |  4.000 |  4.000 |  3.997 |  3.996 |  4.005 |  4.048 |  3.987 |  4.005 |  4.000 |  3.986
+18.000 |  4.250 |  4.250 |  4.248 |  4.250 |  4.271 |  4.262 |  4.243 |  4.271 |  4.250 |  4.192
+20.000 |  4.500 |  4.500 |  4.499 |  4.505 |  4.533 |  4.476 |  4.503 |  4.533 |  4.500 |  4.447
+22.000 |  4.750 |  4.750 |  4.751 |  4.759 |  4.786 |  4.732 |  4.763 |  4.786 |  4.750 |  4.787
+24.006 |  5.000 |  5.000 |  5.003 |  5.011 |  5.025 |  5.006 |  5.017 |  5.025 |  5.000 |  5.199
+26.000 |  5.250 |  5.250 |  5.252 |  5.254 |  5.244 |  5.265 |  5.257 |  5.244 |  5.250 |  5.363
+28.000 |  5.500 |  5.500 |  5.497 |  5.487 |  5.440 |  5.492 |  5.477 |  5.440 |  5.500 |  5.244
+
+
+
+Now decrease prices by a small amount, corresponding
+to a theoretical five basis point parallel + shift of
+the yield curve. Because bond quotes change, the new 
+par rates should be recalculated automatically.
+
+ tenor | coupon | bstrap |    (a) |    (b) |    (c) |    (d) |    (e) |    (f) |    (g) |    (h)
+ 2.006 |  2.250 |  2.299 |  2.297 |  2.311 |  2.344 |  2.061 |  2.303 |  2.344 |  2.299 |  2.357
+ 4.000 |  2.500 |  2.550 |  2.551 |  2.554 |  2.557 |  2.709 |  2.533 |  2.557 |  2.549 |  2.515
+ 6.000 |  2.750 |  2.800 |  2.802 |  2.798 |  2.783 |  2.969 |  2.809 |  2.783 |  2.799 |  2.752
+ 8.003 |  3.000 |  3.048 |  3.051 |  3.044 |  3.021 |  3.047 |  3.064 |  3.021 |  3.049 |  3.033
+10.000 |  3.250 |  3.299 |  3.299 |  3.290 |  3.268 |  3.196 |  3.304 |  3.268 |  3.299 |  3.315
+12.000 |  3.500 |  3.549 |  3.547 |  3.539 |  3.524 |  3.490 |  3.543 |  3.524 |  3.548 |  3.581
+14.003 |  3.750 |  3.797 |  3.796 |  3.790 |  3.787 |  3.823 |  3.786 |  3.787 |  3.798 |  3.823
+16.000 |  4.000 |  4.048 |  4.045 |  4.043 |  4.053 |  4.096 |  4.035 |  4.053 |  4.047 |  4.033
+18.000 |  4.250 |  4.298 |  4.295 |  4.297 |  4.319 |  4.309 |  4.290 |  4.319 |  4.297 |  4.240
+20.000 |  4.500 |  4.547 |  4.546 |  4.552 |  4.580 |  4.523 |  4.550 |  4.580 |  4.546 |  4.494
+22.000 |  4.750 |  4.797 |  4.798 |  4.806 |  4.832 |  4.777 |  4.809 |  4.832 |  4.796 |  4.833
+24.006 |  5.000 |  5.044 |  5.049 |  5.057 |  5.071 |  5.051 |  5.063 |  5.071 |  5.046 |  5.245
+26.000 |  5.250 |  5.296 |  5.297 |  5.299 |  5.289 |  5.310 |  5.303 |  5.289 |  5.295 |  5.408
+28.000 |  5.500 |  5.545 |  5.541 |  5.531 |  5.485 |  5.537 |  5.521 |  5.485 |  5.545 |  5.289

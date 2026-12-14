@@ -1,0 +1,46 @@
+
+Asian Option Pricing Example
+=============================
+
+Option type = Put
+Maturity = November 17th, 2026
+Underlying price = 100
+Strike = 100
+Risk-free interest rate = 6.000000 %
+Dividend yield = 3.000000 %
+Volatility = 20.000000 %
+
+Number of fixings: 12
+
+
+DISCRETE AVERAGING - GEOMETRIC AVERAGE
+======================================
+Analytic (Discrete Geometric)           3.635405        
+Monte Carlo (Discrete Geometric)        3.601883        
+
+DISCRETE AVERAGING - ARITHMETIC AVERAGE
+=======================================
+Monte Carlo (Discrete Arithmetic)       3.467522        
+MC with Control Variate                 3.487995        
+Turnbull-Wakeman Approximation          3.519457        
+Finite Differences (PDE)                3.524150        
+
+CONTINUOUS AVERAGING - GEOMETRIC AVERAGE
+========================================
+Analytic (Continuous Geometric)         3.830991        
+
+CONTINUOUS AVERAGING - ARITHMETIC AVERAGE
+=========================================
+Continuous Arithmetic Levy Engine       3.715734        
+
+SUMMARY COMPARISON
+==================
+
+Averaging Type          Method                              NPV
+--------------------------------------------------------------------------------
+Discrete Geometric      Analytic                            3.635405
+Discrete Arithmetic     Monte Carlo (Control Variate)       3.487995
+Discrete Arithmetic     Turnbull-Wakeman                    3.519457
+Continuous Geometric    Analytic                            3.830991
+Continuous Arithmetic   Levy Engine                         3.715734
+

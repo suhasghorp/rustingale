@@ -1,0 +1,40 @@
+[package]
+name = "rustingale-engines"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pricing engines and closed-form calculators for Rustingale (ql/pricingengines)"
+
+[features]
+default = []
+serde = [
+    "rustingale-cashflows/serde",
+    "rustingale-core/serde",
+    "rustingale-time/serde",
+    "rustingale-math/serde",
+    "rustingale-termstructures/serde",
+    "rustingale-methods/serde",
+    "rustingale-models/serde",
+    "rustingale-instruments/serde",
+]
+
+[dependencies]
+num-complex.workspace = true
+libm.workspace = true
+rustingale-cashflows.workspace = true
+rustingale-indexes.workspace = true
+rustingale-core.workspace = true
+rustingale-time.workspace = true
+rustingale-math.workspace = true
+rustingale-termstructures.workspace = true
+rustingale-methods.workspace = true
+rustingale-models.workspace = true
+rustingale-instruments.workspace = true
+rustingale-currencies.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

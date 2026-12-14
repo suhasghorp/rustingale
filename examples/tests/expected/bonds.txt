@@ -1,0 +1,19 @@
+
+Today: Monday, September 15th, 2008
+Settlement date: Thursday, September 18th, 2008
+
+                          ZC     Fixed  Floating
+------------------------------------------------
+ Net present value    100.92    107.32    102.85
+       Clean price    100.93    105.79    101.66
+       Dirty price    100.93    107.34    102.87
+    Accrued coupon      0.00      1.55      1.21
+   Previous coupon       N/A    4.50 %    2.70 %
+       Next coupon       N/A    4.50 %    2.90 %
+             Yield    3.00 %    3.65 %    2.20 %
+
+Sample indirect computations (for the floating rate bond): 
+------------------------------------------------
+Yield to Clean Price: 101.66
+Clean Price to Yield: 2.20 %
+

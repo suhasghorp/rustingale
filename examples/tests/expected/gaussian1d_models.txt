@@ -1,0 +1,136 @@
+Bermudan swaption, naive basket
+Expiry | Maturity | Nominal | Rate | Pay/Rec | Market ivol
+April 30th, 2015 | May 6th, 2024 | 1.000 | 0.0253 | Receiver | 0.200000
+May 3rd, 2016 | May 6th, 2024 | 1.000 | 0.0253 | Receiver | 0.200000
+May 3rd, 2017 | May 6th, 2024 | 1.000 | 0.0253 | Receiver | 0.200000
+May 3rd, 2018 | May 6th, 2024 | 1.000 | 0.0253 | Receiver | 0.200000
+May 2nd, 2019 | May 6th, 2024 | 1.000 | 0.0253 | Receiver | 0.200000
+April 30th, 2020 | May 6th, 2024 | 1.000 | 0.0253 | Receiver | 0.200000
+May 3rd, 2021 | May 6th, 2024 | 1.000 | 0.0253 | Receiver | 0.200000
+May 3rd, 2022 | May 6th, 2024 | 1.000 | 0.0253 | Receiver | 0.200000
+May 3rd, 2023 | May 6th, 2024 | 1.000 | 0.0254 | Receiver | 0.200000
+
+Expiry | Model sigma | Model price | Market price | Model ivol | Market ivol
+April 30th, 2015 | 0.005178 | 0.016111 | 0.016111 | 0.20000 | 0.20000
+May 3rd, 2016 | 0.005156 | 0.020062 | 0.020062 | 0.20000 | 0.20000
+May 3rd, 2017 | 0.005149 | 0.021229 | 0.021229 | 0.20000 | 0.20000
+May 3rd, 2018 | 0.005129 | 0.020738 | 0.020738 | 0.20000 | 0.20000
+May 2nd, 2019 | 0.005132 | 0.019096 | 0.019096 | 0.20000 | 0.20000
+April 30th, 2020 | 0.005074 | 0.016537 | 0.016537 | 0.20000 | 0.20000
+May 3rd, 2021 | 0.005091 | 0.013253 | 0.013253 | 0.20000 | 0.20000
+May 3rd, 2022 | 0.005097 | 0.009342 | 0.009342 | 0.20000 | 0.20000
+May 3rd, 2023 | 0.005001 | 0.004910 | 0.004910 | 0.20000 | 0.20000
+
+Bermudan swaption NPV (ATM calibrated GSR) = 0.003808
+
+Bermudan swaption, matching basket
+Expiry | Maturity | Nominal | Rate | Pay/Rec | Market ivol
+April 30th, 2015 | May 6th, 2024 | 1.000 | 0.0400 | Payer | 0.200000
+May 3rd, 2016 | May 6th, 2024 | 1.000 | 0.0400 | Payer | 0.200000
+May 3rd, 2017 | May 6th, 2024 | 1.000 | 0.0400 | Payer | 0.200000
+May 3rd, 2018 | May 7th, 2024 | 1.000 | 0.0400 | Payer | 0.200000
+May 2nd, 2019 | May 6th, 2024 | 1.000 | 0.0400 | Payer | 0.200000
+April 30th, 2020 | May 6th, 2024 | 1.000 | 0.0400 | Payer | 0.200000
+May 3rd, 2021 | May 6th, 2024 | 1.000 | 0.0400 | Payer | 0.200000
+May 3rd, 2022 | May 6th, 2024 | 1.000 | 0.0400 | Payer | 0.200000
+May 3rd, 2023 | May 6th, 2024 | 1.000 | 0.0400 | Payer | 0.200000
+
+Expiry | Model sigma | Model price | Market price | Model ivol | Market ivol
+April 30th, 2015 | 0.006508 | 0.000191 | 0.000191 | 0.20000 | 0.20000
+May 3rd, 2016 | 0.006502 | 0.001412 | 0.001412 | 0.20000 | 0.20000
+May 3rd, 2017 | 0.006480 | 0.002905 | 0.002905 | 0.20000 | 0.20000
+May 3rd, 2018 | 0.006464 | 0.004091 | 0.004091 | 0.20000 | 0.20000
+May 2nd, 2019 | 0.006422 | 0.004766 | 0.004766 | 0.20000 | 0.20000
+April 30th, 2020 | 0.006445 | 0.004869 | 0.004869 | 0.20000 | 0.20000
+May 3rd, 2021 | 0.006433 | 0.004433 | 0.004433 | 0.20000 | 0.20000
+May 3rd, 2022 | 0.006332 | 0.003454 | 0.003454 | 0.20000 | 0.20000
+May 3rd, 2023 | 0.006295 | 0.001973 | 0.001973 | 0.20000 | 0.20000
+
+Bermudan swaption NPV (deal strike calibrated GSR) = 0.007627
+
+Amortizing Bermudan swaption
+Expiry | Maturity | Nominal | Rate | Pay/Rec | Market ivol
+April 30th, 2015 | August 5th, 2021 | 0.719 | 0.0400 | Payer | 0.200000
+May 3rd, 2016 | December 6th, 2021 | 0.642 | 0.0400 | Payer | 0.200000
+May 3rd, 2017 | May 5th, 2022 | 0.564 | 0.0400 | Payer | 0.200000
+May 3rd, 2018 | September 7th, 2022 | 0.487 | 0.0400 | Payer | 0.200000
+May 2nd, 2019 | January 6th, 2023 | 0.410 | 0.0400 | Payer | 0.200000
+April 30th, 2020 | May 5th, 2023 | 0.334 | 0.0400 | Payer | 0.200000
+May 3rd, 2021 | September 5th, 2023 | 0.256 | 0.0400 | Payer | 0.200000
+May 3rd, 2022 | January 5th, 2024 | 0.177 | 0.0400 | Payer | 0.200000
+May 3rd, 2023 | May 6th, 2024 | 0.100 | 0.0400 | Payer | 0.200000
+
+Callable bond, spread 0.00
+Expiry | Maturity | Nominal | Rate | Pay/Rec | Market ivol
+April 30th, 2015 | April 5th, 2024 | 0.984 | 0.0400 | Payer | 0.200000
+May 3rd, 2016 | April 5th, 2024 | 0.986 | 0.0400 | Payer | 0.200000
+May 3rd, 2017 | May 6th, 2024 | 0.987 | 0.0400 | Payer | 0.200000
+May 3rd, 2018 | May 7th, 2024 | 0.988 | 0.0400 | Payer | 0.200000
+May 2nd, 2019 | May 6th, 2024 | 0.990 | 0.0400 | Payer | 0.200000
+April 30th, 2020 | May 6th, 2024 | 0.992 | 0.0400 | Payer | 0.200000
+May 3rd, 2021 | May 6th, 2024 | 0.993 | 0.0400 | Payer | 0.200000
+May 3rd, 2022 | May 6th, 2024 | 0.994 | 0.0400 | Payer | 0.200000
+May 3rd, 2023 | May 6th, 2024 | 0.997 | 0.0399 | Payer | 0.200000
+
+Bond's Bermudan call right NPV = 0.115409
+
+Callable bond, spread 0.01
+Expiry | Maturity | Nominal | Rate | Pay/Rec | Market ivol
+April 30th, 2015 | February 5th, 2024 | 0.961 | 0.0296 | Payer | 0.200000
+May 3rd, 2016 | March 5th, 2024 | 0.965 | 0.0296 | Payer | 0.200000
+May 3rd, 2017 | April 5th, 2024 | 0.970 | 0.0296 | Payer | 0.200000
+May 3rd, 2018 | April 8th, 2024 | 0.974 | 0.0296 | Payer | 0.200000
+May 2nd, 2019 | April 8th, 2024 | 0.978 | 0.0296 | Payer | 0.200000
+April 30th, 2020 | May 6th, 2024 | 0.983 | 0.0296 | Payer | 0.200000
+May 3rd, 2021 | May 6th, 2024 | 0.987 | 0.0296 | Payer | 0.200000
+May 3rd, 2022 | May 6th, 2024 | 0.991 | 0.0296 | Payer | 0.200000
+May 3rd, 2023 | May 6th, 2024 | 0.997 | 0.0296 | Payer | 0.200000
+
+Bond's Bermudan call right NPV = 0.044980
+
+CMS swaption
+Underlying CMS swap NPV = 0.004447
+CMS leg NPV = -0.231736
+Euribor leg NPV = 0.236183
+
+Expiry | Maturity | Nominal | Rate | Pay/Rec | Market ivol
+April 30th, 2015 | May 6th, 2024 | 1.000 | 0.0253 | Receiver | 0.200000
+May 3rd, 2016 | May 6th, 2024 | 1.000 | 0.0253 | Receiver | 0.200000
+May 3rd, 2017 | May 6th, 2024 | 1.000 | 0.0253 | Receiver | 0.200000
+May 3rd, 2018 | May 6th, 2024 | 1.000 | 0.0253 | Receiver | 0.200000
+May 2nd, 2019 | May 6th, 2024 | 1.000 | 0.0253 | Receiver | 0.200000
+April 30th, 2020 | May 6th, 2024 | 1.000 | 0.0253 | Receiver | 0.200000
+May 3rd, 2021 | May 6th, 2024 | 1.000 | 0.0253 | Receiver | 0.200000
+May 3rd, 2022 | May 6th, 2024 | 1.000 | 0.0253 | Receiver | 0.200000
+May 3rd, 2023 | May 6th, 2024 | 1.000 | 0.0254 | Receiver | 0.200000
+
+Expiry | Model sigma | Model price | Market price | Model ivol | Market ivol
+April 30th, 2015 | 0.005178 | 0.016111 | 0.016111 | 0.20000 | 0.20000
+May 3rd, 2016 | 0.005156 | 0.020062 | 0.020062 | 0.20000 | 0.20000
+May 3rd, 2017 | 0.005149 | 0.021229 | 0.021229 | 0.20000 | 0.20000
+May 3rd, 2018 | 0.005129 | 0.020738 | 0.020738 | 0.20000 | 0.20000
+May 2nd, 2019 | 0.005132 | 0.019096 | 0.019096 | 0.20000 | 0.20000
+April 30th, 2020 | 0.005074 | 0.016537 | 0.016537 | 0.20000 | 0.20000
+May 3rd, 2021 | 0.005091 | 0.013253 | 0.013253 | 0.20000 | 0.20000
+May 3rd, 2022 | 0.005097 | 0.009342 | 0.009342 | 0.20000 | 0.20000
+May 3rd, 2023 | 0.005001 | 0.004910 | 0.004910 | 0.20000 | 0.20000
+
+Float swaption NPV (GSR) = 0.004291
+Float swap NPV (GSR) = 0.005250
+
+Float swaption NPV (Markov) = 0.003549
+Float swap NPV (Markov) = 0.004301
+
+Expiry | Model sigma | Model price | Market price | Model ivol | Market ivol
+April 30th, 2015 | 0.010000 | 0.016111 | 0.016111 | 0.20000 | 0.20000
+May 3rd, 2016 | 0.012279 | 0.020062 | 0.020062 | 0.20000 | 0.20000
+May 3rd, 2017 | 0.010535 | 0.021229 | 0.021229 | 0.20000 | 0.20000
+May 3rd, 2018 | 0.010416 | 0.020738 | 0.020738 | 0.20000 | 0.20000
+May 2nd, 2019 | 0.010354 | 0.019096 | 0.019096 | 0.20000 | 0.20000
+April 30th, 2020 | 0.010341 | 0.016537 | 0.016537 | 0.20000 | 0.20000
+May 3rd, 2021 | 0.010366 | 0.013253 | 0.013253 | 0.20000 | 0.20000
+May 3rd, 2022 | 0.010383 | 0.009342 | 0.009342 | 0.20000 | 0.20000
+May 3rd, 2023 | 0.010393 | 0.004910 | 0.004910 | 0.20000 | 0.20000
+0.009963
+
+Float swap NPV (Markov) = 0.004330

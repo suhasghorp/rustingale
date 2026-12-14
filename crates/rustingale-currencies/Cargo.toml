@@ -1,0 +1,20 @@
+[package]
+name = "rustingale-currencies"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Currencies, Money, ExchangeRate, and ExchangeRateManager for Rustingale"
+
+[features]
+default = []
+serde = ["dep:serde", "rustingale-core/serde", "rustingale-time/serde"]
+
+[dependencies]
+rustingale-core.workspace = true
+rustingale-time.workspace = true
+serde = { workspace = true, optional = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,220 @@
+--- a/ql/experimental/math/latentmodel.hpp
++++ b/ql/experimental/math/latentmodel.hpp
+@@ -782,20 +782,20 @@
+             // 1 == urng.dimension() is enforced by the sample type
+             const std::vector<Real>& varF = copula.varianceFactors();
+             for (Real i : varF) // ...use back inserter lambda
+-                trng_.push_back(PolarStudentTRng<urng_type>(2. / (1. - i * i), urng_));
++                { trng_.push_back(PolarStudentTRng<urng_type>(2. / (1. - i * i), urng_type(seed + trng_.size()))); scale_.push_back(i); }
+         }
+         const sample_type& nextSequence() const {
+             Size i=0;
+             for(; i<trng_.size(); i++)//systemic samples plus one idiosyncratic
+-                sequence_.value[i] = trng_[i].next().value;
++                sequence_.value[i] = trng_[i].next().value * scale_[i];
+             for(; i<sequence_.value.size(); i++)//rest of idiosyncratic samples
+-                sequence_.value[i] = trng_.back().next().value;
++                sequence_.value[i] = trng_.back().next().value * scale_.back();
+             return sequence_;
+         }
+     private:
+         mutable sample_type sequence_;
+         urng_type urng_;
+-        mutable std::vector<PolarStudentTRng<urng_type> > trng_;
++        mutable std::vector<PolarStudentTRng<urng_type> > trng_; std::vector<Real> scale_;
+     };
+ 
+ #endif
+--- a/ql/experimental/credit/spotlosslatentmodel.hpp
++++ b/ql/experimental/credit/spotlosslatentmodel.hpp
+@@ -113,6 +113,8 @@
+         */
+         Real latentRRVarValue(const std::vector<Real>& allFactors, 
+             Size iName) const;
++        Real conditionalRecoveryAt(Real w, Size i, Real y) const { Real c = std::sqrt(crossIdiosyncFctrs_[i]);
++            return cumulativeY((w - c*y)/(modelA_*std::sqrt(1.-c*c)) + std::sqrt(1.+1./(modelA_*modelA_))*inverseCumulativeY(recoveries_[i], i+numNames_), i+numNames_); }
+         Real conditionalExpLossRR(const Date& d, Size iName, 
+             const std::vector<Real>& mktFactors) const;
+         Real conditionalExpLossRRInv(Real invP, Real invRR, Size iName, 
+--- a/ql/experimental/credit/randomlosslatentmodel.hpp
++++ b/ql/experimental/credit/randomlosslatentmodel.hpp
+@@ -38,11 +38,11 @@
+             simEvent(unsigned int n, unsigned int d, Real r) 
+             : nameIdx(n), dayFromRef(d), 
+                 // truncates the value:
+-              compactRR(std::lround(r/rrGranular)) {}
++              compactRR(r) {}
+             unsigned int nameIdx : 12; // can index up to 4095 names
+             unsigned int dayFromRef : 12; // can index up to 4095 days = 11 yrs
+         private:
+-            unsigned int compactRR : 8;
++            Real compactRR;
+         public:
+             // ..............still one bit left
+             bool operator<(const simEvent& evt) const {
+@@ -53,7 +53,7 @@
+                 construction) for the memory we save. Precission is lost though,
+                 e.g. figures from 0.0 to 0.00390625/2. are stored as 0.0
+                 */
+-                return rrGranular * compactRR;
++                return compactRR;
+             }
+             static const Real rrGranular;// = 1./256.;// 2^8
+     };
+@@ -182,8 +182,7 @@
+                 // compute and store default time with respect to the 
+                 //  curve ref date:
+                 Size dateSTride =
+-                    static_cast<Size>(Brent().solve(// casted from Real:
+-                    detail::Root(dfts, simDefaultProb), accuracy_, 0., 1.));
++                    [&]{ Size lo=0, hi=4050; while(lo<hi){ Size m=(lo+hi)/2; if(dfts->defaultProbability(dfts->referenceDate()+Period(Integer(m),Days),true) < simDefaultProb) lo=m+1; else hi=m;} return lo; }();
+                 /*
+                 // value if one approximates to a flat HR; 
+                 //   faster (>x2) but it introduces an error:..
+@@ -210,8 +209,7 @@
+                 Real latentRRVarSample = 
+                     copula_->latentRRVarValue(values, iName);
+                 Real recovery = 
+-                    copula_->conditionalRecovery(latentRRVarSample,
+-                        iName, eventDate);
++                    copula_->conditionalRecoveryAt(latentRRVarSample, iName, latentVarSample);
+                 this->simsBuffer_.back().push_back(
+                   defaultSimEvent(iName, dateSTride, recovery));
+                 //emplace_back
+--- a/ql/experimental/credit/randomdefaultlatentmodel.hpp
++++ b/ql/experimental/credit/randomdefaultlatentmodel.hpp
+@@ -243,7 +243,7 @@
+                 getSim(iSim);
+             for(Size iEvt=0; iEvt < events.size(); iEvt++)
+                 // duck type on the members:
+-                if(val > events[iEvt].dayFromRef) simCount++;
++                if(val >= events[iEvt].dayFromRef) simCount++;
+             if(simCount >= n) counts++;
+         }
+         return counts/nSims_;
+@@ -270,7 +270,7 @@
+             std::map<unsigned short, unsigned short> namesDefaulting;
+             for(Size iEvt=0; iEvt < events.size(); iEvt++) {
+                 // if event is within time horizon...
+-                if(val > events[iEvt].dayFromRef)
++                if(val >= events[iEvt].dayFromRef)
+                     //...count it. notice insertion sorts by date.
+                     namesDefaulting.insert(std::make_pair<unsigned short,
+                       unsigned short>(events[iEvt].dayFromRef,
+@@ -314,16 +314,16 @@
+             const std::vector<simEvent<D<C, URNG> > >& events = getSim(iSim);
+             Real imatch = 0., jmatch = 0.;
+             for(Size iEvt=0; iEvt < events.size(); iEvt++) {
+-                if((val > events[iEvt].dayFromRef) &&
++                if((val >= events[iEvt].dayFromRef) &&
+                    (events[iEvt].nameIdx == iName)) imatch = 1.;
+-                if((val > events[iEvt].dayFromRef) &&
++                if((val >= events[iEvt].dayFromRef) &&
+                    (events[iEvt].nameIdx == jName)) jmatch = 1.;
+             }
+             expectedDefiDefj += imatch * jmatch;
+             expectedDefi += imatch;
+             expectedDefj += jmatch;
+         }
+-        expectedDefiDefj = expectedDefiDefj / (nSims_-1);// unbiased
++        expectedDefiDefj = expectedDefiDefj / nSims_;// unbiased
+         expectedDefi = expectedDefi / nSims_;
+         expectedDefj = expectedDefj / nSims_;
+ 
+@@ -360,7 +360,7 @@
+             Real portfSimLoss=0.;
+             for(Size iEvt=0; iEvt < events.size(); iEvt++) {
+                 // if event is within time horizon...
+-                if(val > static_cast<Date::serial_type>(
++                if(val >= static_cast<Date::serial_type>(
+ 					   events[iEvt].dayFromRef)) {
+                     Size iName = events[iEvt].nameIdx;
+                     // ...and is contained in the basket.
+@@ -417,7 +417,7 @@
+ 
+             Real portfSimLoss=0.;
+             for(Size iEvt=0; iEvt < events.size(); iEvt++) {
+-                if(val > static_cast<Date::serial_type>(
++                if(val >= static_cast<Date::serial_type>(
+ 					 events[iEvt].dayFromRef)) {
+                     Size iName = events[iEvt].nameIdx;
+           // test needed (here and the others) to reuse simulations:
+@@ -460,7 +460,7 @@
+             const std::vector<simEvent<D<C, URNG> > >& events = getSim(iSim);
+             Real portfSimLoss=0.;
+             for(Size iEvt=0; iEvt < events.size(); iEvt++) {
+-                if(val > static_cast<Date::serial_type>(
++                if(val >= static_cast<Date::serial_type>(
+ 					  events[iEvt].dayFromRef)) {
+                     Size iName = events[iEvt].nameIdx;
+                     // ...and is contained in the basket.
+@@ -552,7 +552,7 @@
+             const std::vector<simEvent<D<C, URNG> > >& events = getSim(iSim);
+             Real portfSimLoss=0.;
+             for(Size iEvt=0; iEvt < events.size(); iEvt++) {
+-                if(val > static_cast<Date::serial_type>(
++                if(val >= static_cast<Date::serial_type>(
+ 					 events[iEvt].dayFromRef)) {
+                     Size iName = events[iEvt].nameIdx;
+                  //   if(basket_->pool()->has(copula_->pool()->names()[iName]))
+@@ -657,7 +657,7 @@
+             std::vector<simEvent<D<C, URNG> > > splitEventsBuffer;
+ 
+             for(Size iEvt=0; iEvt < events.size(); iEvt++) {
+-                if(val > static_cast<Date::serial_type>(
++                if(val >= static_cast<Date::serial_type>(
+ 					 events[iEvt].dayFromRef)) {
+                     Size iName = events[iEvt].nameIdx;
+                 // if(basket_->pool()->has(copula_->pool()->names()[iName])) {
+@@ -937,9 +937,7 @@
+                 // compute and store default time with respect to the
+                 //  curve ref date:
+                 Size dateSTride =
+-                    static_cast<Size>(Brent().solve(// casted from Real:
+-                        detail::Root(dfts, simDefaultProb),
+-                            accuracy_,0.,1.));
++                    [&]{ Size lo=0, hi=4050; while(lo<hi){ Size m=(lo+hi)/2; if(dfts->defaultProbability(dfts->referenceDate()+Period(Integer(m),Days),true) < simDefaultProb) lo=m+1; else hi=m;} return lo; }();
+                    /*
+                    // value if one approximates to a flat HR;
+                    //   faster (>x2) but it introduces an error:..
+--- a/ql/experimental/credit/binomiallossmodel.hpp
++++ b/ql/experimental/credit/binomiallossmodel.hpp
+@@ -205,10 +205,11 @@
+         variance = avgLgd <= QL_EPSILON ? Real(0.) : 
+             variance / (bsktSize * bsktSize * avgLgd * avgLgd );
+         Real sumAves = -std::pow(ceilAveProb-m, 2) 
+-            - (std::pow(floorAveProb-m, 2) - std::pow(ceilAveProb,2.)) 
++            - (std::pow(floorAveProb-m, 2) - std::pow(ceilAveProb-m,2.)) 
+                 * (ceilAveProb-m);
+-        Real alpha = (variance * bsktSize + sumAves) 
+-            / (varianceBinom * bsktSize + sumAves);
++        Real alpha = (variance * bsktSize * bsktSize + sumAves) 
++            / (varianceBinom * bsktSize * bsktSize + sumAves);
++        alpha = std::max(alpha, 0.);
+         // Full distribution: 
+         // ....DO SOMETHING CHEAPER at least go up to the loss tranche limit.
+         std::vector<Probability> lossProbDensity(bsktSize+1, 0.); 
+@@ -278,6 +279,7 @@
+                 return averageLoss(d, notionals, v1);
+             });
+ 
++        aveLossFrct /= copula_->integratedExpectedValue([](const std::vector<Real>&) { return 1.; });
+         std::vector<Real> data;
+         Size dataSize = basket_->remainingSize() + 1;
+         data.reserve(dataSize);
+--- a/ql/experimental/credit/distribution.cpp
++++ b/ql/experimental/credit/distribution.cpp
+@@ -211,9 +211,10 @@
+                  "start of interval " << a << " out of range ["
+                  << xmin_ << ", " << xmax_ << "]");
+ 
+-        int i = locate (a);
+-        int j = locate (b);
+-        return cumulativeExcessProbability_[j]-cumulativeExcessProbability_[i];
++        Real sum = 0.; // port: the attachment point is not moved
++        for (int i = 0; i < size_ - 1; i++)
++            sum += excessProbability_[i] * std::min(std::max(x_[i] + dx_[i] - a, 0.), dx_[i]);
++        return sum;
+     }
+ 
+     //-------------------------------------------------------------------------

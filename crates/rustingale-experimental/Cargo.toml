@@ -1,0 +1,43 @@
+[package]
+name = "rustingale-experimental"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Instruments, engines and models of ql/experimental for Rustingale"
+
+[features]
+default = []
+serde = [
+    "dep:serde",
+    "rustingale-cashflows/serde",
+    "rustingale-core/serde",
+    "rustingale-currencies/serde",
+    "rustingale-engines/serde",
+    "rustingale-indexes/serde",
+    "rustingale-instruments/serde",
+    "rustingale-math/serde",
+    "rustingale-methods/serde",
+    "rustingale-models/serde",
+    "rustingale-termstructures/serde",
+    "rustingale-time/serde",
+]
+
+[dependencies]
+num-complex.workspace = true
+rustingale-cashflows.workspace = true
+rustingale-core.workspace = true
+rustingale-currencies.workspace = true
+rustingale-engines.workspace = true
+rustingale-indexes.workspace = true
+rustingale-instruments.workspace = true
+rustingale-math.workspace = true
+rustingale-methods.workspace = true
+rustingale-models.workspace = true
+rustingale-termstructures.workspace = true
+rustingale-time.workspace = true
+serde = { workspace = true, optional = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,32 @@
+[package]
+name = "rustingale-cashflows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Cash flows, coupons, pricers, legs, and yield/duration/convexity/Z-spread analytics for Rustingale"
+
+[features]
+default = []
+serde = [
+    "dep:serde",
+    "rustingale-core/serde",
+    "rustingale-time/serde",
+    "rustingale-math/serde",
+    "rustingale-currencies/serde",
+    "rustingale-termstructures/serde",
+    "rustingale-indexes/serde",
+]
+
+[dependencies]
+rustingale-core.workspace = true
+rustingale-time.workspace = true
+rustingale-math.workspace = true
+rustingale-currencies.workspace = true
+rustingale-termstructures.workspace = true
+rustingale-indexes.workspace = true
+serde = { workspace = true, optional = true }
+
+[lints]
+workspace = true

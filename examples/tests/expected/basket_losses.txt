@@ -1,0 +1,19 @@
+
+GLHP Expected 5-Yr Losses: 
+29.6265
+Gaussian Binomial Expected 5-Yr Losses: 
+26.1501
+T Binomial Expected 5-Yr Losses: 
+25.946
+G Inhomogeneous Expected 5-Yr Losses: 
+25.5888
+Random G Expected 5-Yr Losses: 
+26.1162
+Random T Expected 5-Yr Losses: 
+25.9452
+Random Loss G Expected 5-Yr Losses: 
+24.0595
+Random Loss T Expected 5-Yr Losses: 
+23.6443
+Base Correlation GLHP Expected 5-Yr Losses: 
+29.6265

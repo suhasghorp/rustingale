@@ -1,0 +1,27 @@
+[package]
+name = "rustingale-termstructures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Yield, volatility, and inflation term structures for Rustingale"
+
+[features]
+default = []
+serde = ["dep:serde", "rustingale-core/serde", "rustingale-time/serde", "rustingale-math/serde", "rustingale-methods/serde"]
+
+[dependencies]
+rustingale-core.workspace = true
+rustingale-time.workspace = true
+rustingale-math.workspace = true
+rustingale-methods.workspace = true
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+rustingale-currencies.workspace = true
+rustingale-indexes.workspace = true
+rustingale-cashflows.workspace = true
+
+[lints]
+workspace = true

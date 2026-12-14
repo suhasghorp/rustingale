@@ -1,0 +1,22 @@
+
+option type = Put
+Time to maturity = 5.00274
+Underlying price = 36
+Risk-free interest rate = 6.000000 %
+Dividend yield = 2.000000 %
+Volatility = 20.000000 %
+
+
+===============================================================
+Tsiveriotis-Fernandes method
+===============================================================
+Tree type                          European      American      
+---------------------------------------------------------------
+Jarrow-Rudd                        105.696346    108.160177    
+Cox-Ross-Rubinstein                105.702061    108.157299    
+Additive equiprobabilities         105.632936    108.103684    
+Trigeorgis                         105.702554    108.157743    
+Tian                               105.719385    108.167225    
+Leisen-Reimer                      105.670155    108.178665    
+Joshi                              105.670156    108.178665    
+===============================================================

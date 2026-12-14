@@ -1,0 +1,106 @@
+***** Running example #1 *****
+
+Calibrated hazard rate values: 
+hazard rate on May 15th, 2007 is 0.0299685
+hazard rate on September 20th, 2007 is 0.0299685
+hazard rate on December 20th, 2007 is 0.0299613
+hazard rate on June 20th, 2008 is 0.0299619
+hazard rate on June 22nd, 2009 is 0.0299607
+
+Some survival probability values: 
+1Y survival probability: 97.040077 %
+               expected: 97.040000 %
+2Y survival probability: 94.175796 %
+               expected: 94.180000 %
+
+
+Repricing of quoted CDSs employed for calibration: 
+3M fair spread: 1.500000 %
+   NPV:         1.36424e-11
+   default leg: -5177.05
+   coupon leg:  5177.05
+
+6M fair spread: 1.500000 %
+   NPV:         2.72848e-11
+   default leg: -8841.72
+   coupon leg:  8841.72
+
+1Y fair spread: 1.500000 %
+   NPV:         -2.00271e-09
+   default leg: -16101.8
+   coupon leg:  16101.8
+
+2Y fair spread: 1.500000 %
+   NPV:         -5.27507e-10
+   default leg: -30154.5
+   coupon leg:  30154.5
+
+
+
+***** Running example #2 *****
+September 22nd, 2014
+December 22nd, 2014
+March 20th, 2015
+June 22nd, 2015
+September 21st, 2015
+December 21st, 2015
+March 21st, 2016
+June 20th, 2016
+September 20th, 2016
+December 20th, 2016
+ISDA rate curve: 
+November 24th, 2014	6.08332e-05	0.999994
+December 23rd, 2014	0.00044368	0.999923
+January 23rd, 2015	0.000804988	0.999793
+April 23rd, 2015	0.00184508	0.99907
+July 23rd, 2015	0.00257462	0.998062
+October 23rd, 2015	0.00339272	0.996594
+October 24th, 2016	0.00221731	0.995551
+October 23rd, 2017	0.00274915	0.991764
+October 23rd, 2018	0.00352107	0.985986
+October 23rd, 2019	0.00451599	0.977637
+October 23rd, 2020	0.0057249	0.966173
+October 25th, 2021	0.00707627	0.951562
+October 24th, 2022	0.00847959	0.934305
+October 23rd, 2023	0.009823	0.91529
+October 23rd, 2024	0.0110503	0.895248
+October 23rd, 2026	0.0131302	0.85407
+October 23rd, 2029	0.0153845	0.793724
+October 23rd, 2034	0.0176039	0.702988
+October 24th, 2044	0.0188487	0.567776
+first period = September 22nd, 2014 to December 22nd, 2014 accrued amount = 88888.9
+reference trade NPV = -40991.9
+ISDA credit curve: 
+June 21st, 2019;0.0516247;0.948375;0.0113538
+***** Running example #3 *****
+ISDA yield curve:
+date;time;zeroyield
+July 15th, 2011;0.0876712;0.00451097
+August 15th, 2011;0.172603;0.00945207
+September 15th, 2011;0.257534;0.0123219
+December 15th, 2011;0.506849;0.0177808
+March 15th, 2012;0.756164;0.0193672
+June 15th, 2012;1.00822;0.0208196
+June 17th, 2013;2.0137;0.0162932
+June 16th, 2014;3.01096;0.0199753
+June 15th, 2015;4.00822;0.0228632
+June 15th, 2016;5.01096;0.0251187
+June 15th, 2017;6.01096;0.0268835
+June 15th, 2018;7.01096;0.0282243
+June 17th, 2019;8.01644;0.0293359
+June 15th, 2020;9.0137;0.0302361
+June 15th, 2021;10.0137;0.0310384
+June 15th, 2022;11.0137;0.0317757
+June 15th, 2023;12.0137;0.032565
+June 15th, 2026;15.0164;0.0340699
+June 16th, 2031;20.0219;0.0345057
+June 16th, 2036;25.0274;0.0342061
+June 17th, 2041;30.0329;0.0341081
+ISDA credit curve:
+date;time;survivalprob
+December 21st, 2011;0.523288;0.993069
+June 21st, 2012;1.02466;0.986441
+June 21st, 2014;3.02466;0.939133
+June 21st, 2016;5.0274;0.862526
+June 21st, 2018;7.0274;0.7886
+June 22nd, 2021;10.0329;0.690377

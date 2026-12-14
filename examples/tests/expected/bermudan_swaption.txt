@@ -1,0 +1,63 @@
+
+G2 (analytic formulae) calibration
+1x5: model 10.04549 %, market 11.48000 % (-1.43451 %)
+2x4: model 10.51234 %, market 11.08000 % (-0.56766 %)
+3x3: model 10.70500 %, market 10.70000 % (+0.00500 %)
+4x2: model 10.83817 %, market 10.21000 % (+0.62817 %)
+5x1: model 10.94387 %, market 10.00000 % (+0.94387 %)
+calibrated to:
+a     = 0.050062, sigma = 0.0094549
+b     = 0.050054, eta   = 0.0094549
+rho   = -0.76363
+
+Hull-White (analytic formulae) calibration
+1x5: model 10.62037 %, market 11.48000 % (-0.85963 %)
+2x4: model 10.62959 %, market 11.08000 % (-0.45041 %)
+3x3: model 10.63414 %, market 10.70000 % (-0.06586 %)
+4x2: model 10.64428 %, market 10.21000 % (+0.43428 %)
+5x1: model 10.66131 %, market 10.00000 % (+0.66131 %)
+calibrated to:
+a = 0.046416, sigma = 0.0058693
+
+Hull-White (numerical) calibration
+1x5: model 10.29283 %, market 11.48000 % (-1.18717 %)
+2x4: model 10.54541 %, market 11.08000 % (-0.53459 %)
+3x3: model 10.65625 %, market 10.70000 % (-0.04375 %)
+4x2: model 10.73677 %, market 10.21000 % (+0.52677 %)
+5x1: model 10.82257 %, market 10.00000 % (+0.82257 %)
+calibrated to:
+a = 0.055966, sigma = 0.0060993
+
+Black-Karasinski (numerical) calibration
+1x5: model 10.30674 %, market 11.48000 % (-1.17326 %)
+2x4: model 10.56425 %, market 11.08000 % (-0.51575 %)
+3x3: model 10.66613 %, market 10.70000 % (-0.03387 %)
+4x2: model 10.73382 %, market 10.21000 % (+0.52382 %)
+5x1: model 10.80334 %, market 10.00000 % (+0.80334 %)
+calibrated to:
+a = 0.044275, sigma = 0.12067
+
+Payer bermudan swaption struck at 5.00000 % (ATM)
+G2 (tree):      14.132
+G2 (fdm) :      14.113
+HW (tree):      12.928
+HW (fdm) :      12.91
+HW (num, tree): 13.145
+HW (num, fdm) : 13.119
+BK:             13.017
+Payer bermudan swaption struck at 6.00000 % (OTM)
+G2 (tree):       3.2231
+G2 (fdm) :       3.1807
+HW (tree):       2.5139
+HW (fdm) :       2.4596
+HW (num, tree):  2.6157
+HW (num, fdm) :   2.5608
+BK:              3.2732
+Payer bermudan swaption struck at 4.00000 % (ITM)
+G2 (tree):       42.604
+G2 (fdm) :       42.705
+HW (tree):       42.252
+HW (fdm) :       42.215
+HW (num, tree):  42.346
+HW (num, fdm) :  42.298
+BK:              41.812

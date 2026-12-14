@@ -1,0 +1,17 @@
+# Build artifacts
+/target
+/examples/target
+Cargo.lock
+
+# Reference C++ QuantLib repository & oracle build
+/reference/
+
+# Python
+__pycache__/
+
+# Editor / OS
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/

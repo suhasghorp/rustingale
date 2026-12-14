@@ -1,0 +1,26 @@
+[package]
+name = "rustingale-methods"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Lattices, finite differences, Monte Carlo, and stochastic process abstractions for Rustingale"
+
+[features]
+default = []
+serde = [
+    "dep:serde",
+    "rustingale-core/serde",
+    "rustingale-time/serde",
+    "rustingale-math/serde",
+]
+
+[dependencies]
+rustingale-core.workspace = true
+rustingale-time.workspace = true
+rustingale-math.workspace = true
+serde = { workspace = true, optional = true }
+
+[lints]
+workspace = true

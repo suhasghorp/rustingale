@@ -1,0 +1,22 @@
+
+Underlying bond clean price: 89.9769
+Underlying bond dirty price: 93.288
+Underlying bond accrued at settlement: 3.31111
+Underlying bond accrued at delivery:   3.33333
+Underlying bond spot income: 3.9834
+Underlying bond fwd income:  4.08465
+Repo strike: 91.5745
+Repo NPV:    -2.64157e-05
+Repo clean forward price: 88.2411
+Repo dirty forward price: 91.5745
+Repo implied yield: 5.000060 % Actual/360 simple compounding
+Market repo rate:   5.000000 % Actual/360 simple compounding
+
+Compare with example given at 
+http://www.fincad.com/support/developerFunc/mathref/BFWD.htm
+Clean forward price = 88.2408
+
+In that example, it is unknown what bond calendar they are
+using, as well as settlement Days. For that reason, I have
+made the simplest possible assumptions here: NullCalendar
+and 0 settlement days.

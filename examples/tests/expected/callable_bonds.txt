@@ -1,0 +1,27 @@
+
+Pricing a callable fixed rate bond using
+Hull White model w/ reversion parameter = 0.03
+BAC4.65 09/15/12  ISIN: US06060WBJ36
+roughly five year tenor, quarterly coupon and call dates
+reference date is : October 16th, 2007
+
+sigma/vol (%) = 0.00
+QuantLib price/yld (%)  96.51 / 5.47
+Bloomberg price/yld (%) 96.50 / 5.47
+
+sigma/vol (%) = 1.00
+QuantLib price/yld (%)  95.68 / 5.66
+Bloomberg price/yld (%) 95.68 / 5.66
+
+sigma/vol (%) = 3.00
+QuantLib price/yld (%)  92.35 / 6.48
+Bloomberg price/yld (%) 92.34 / 6.49
+
+sigma/vol (%) = 6.00
+QuantLib price/yld (%)  87.12 / 7.84
+Bloomberg price/yld (%) 87.16 / 7.83
+
+sigma/vol (%) = 12.00
+QuantLib price/yld (%)  77.37 / 10.63
+Bloomberg price/yld (%) 77.31 / 10.65
+

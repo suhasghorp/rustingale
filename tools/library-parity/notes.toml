@@ -1,0 +1,165 @@
+# What `LIBRARY_PARITY.md` can't find by name, and why. Kept by hand.
+#
+# `[stage]`: to be ported, in this stage of PORT_COMPLETION_PLAN.md.
+# `[lacking]`: ported, but without this, which is to be added in that stage.
+# `[form]`: the port has this in another form.
+# `[cpp]`: needed only in C++.
+#
+# An entry names the classes and functions of a header, or "*" for all of it.
+# Names listed in `homonyms` are defined in the port too, but as something else.
+
+[stage.8]
+"experimental/commodities/commodity.hpp" = ["Commodity", "PricingError"]
+"experimental/commodities/commoditycashflow.hpp" = ["CommodityCashFlow"]
+"experimental/commodities/commoditycurve.hpp" = ["CommodityCurve"]
+"experimental/commodities/commodityindex.hpp" = ["CommodityIndex"]
+"experimental/commodities/commoditypricinghelpers.hpp" = ["CommodityPricingHelper"]
+"experimental/commodities/commoditysettings.hpp" = ["CommoditySettings"]
+"experimental/commodities/commodityunitcost.hpp" = ["CommodityUnitCost"]
+"experimental/commodities/dateinterval.hpp" = ["DateInterval"]
+"experimental/commodities/energybasisswap.hpp" = ["EnergyBasisSwap"]
+"experimental/commodities/energycommodity.hpp" = ["EnergyDailyPosition", "EnergyCommodity"]
+"experimental/commodities/energyfuture.hpp" = ["EnergyFuture"]
+"experimental/commodities/energyswap.hpp" = ["EnergySwap"]
+"experimental/commodities/energyvanillaswap.hpp" = ["EnergyVanillaSwap"]
+"experimental/commodities/exchangecontract.hpp" = ["ExchangeContract"]
+"experimental/commodities/paymentterm.hpp" = ["PaymentTerm"]
+"experimental/commodities/pricingperiod.hpp" = ["PricingPeriod"]
+"experimental/commodities/unitofmeasure.hpp" = ["LotUnitOfMeasure"]
+[lacking]
+
+[form]
+"experimental/coupons/digitalcmsspreadcoupon.hpp" = { names = ["DigitalCmsSpreadCoupon"], why = "`DigitalCoupon` on a `CmsSpreadCoupon`" }
+"experimental/coupons/proxyibor.hpp" = { names = ["ProxyIbor"], why = "`IborIndex::with_proxy`" }
+"experimental/coupons/quantocouponpricer.hpp" = { names = ["BlackIborQuantoCouponPricer"], why = "`BlackIborCouponPricer::with_quanto_adjustment`" }
+"experimental/coupons/strippedcapflooredcoupon.hpp" = { names = ["StrippedCappedFlooredCouponLeg"], why = "`strip_capped_floored_leg`" }
+"experimental/mcbasket/mcamericanpathengine.hpp" = { names = ["MakeMCAmericanPathEngine"], why = "`with_` methods of the engine" }
+"experimental/mcbasket/mclongstaffschwartzpathengine.hpp" = { names = ["MCLongstaffSchwartzPathEngine"], why = "part of `McAmericanPathEngine`, its only user" }
+"experimental/mcbasket/mcpathbasketengine.hpp" = { names = ["EuropeanPathMultiPathPricer", "MakeMCPathBasketEngine"], why = "`with_` methods of the engine; the pricer is inside it" }
+"experimental/processes/vegastressedblackscholesprocess.hpp" = { names = ["VegaStressedBlackScholesProcess"], why = "`VegaStress::apply_to`" }
+"experimental/shortrate/generalizedhullwhite.hpp" = { names = ["InterpolationParameter"], why = "inside `GeneralizedHullWhite`" }
+"experimental/swaptions/irregularswaption.hpp" = { names = ["IrregularSettlement"], why = "`SettlementType`" }
+"experimental/volatility/extendedblackvariancecurve.hpp" = { names = ["ExtendedBlackVarianceCurve"], why = "`BlackVarianceCurve` on the values of the quotes" }
+"instruments/payoffs.hpp" = { names = ["TypePayoff"], why = "`StrikedTypePayoff::option_type`" }
+"instruments/swaption.hpp" = { names = ["Settlement"], why = "`SettlementType` and `SettlementMethod`" }
+"instruments/stickyratchet.hpp" = { names = ["DoubleStickyRatchetPayoff", "RatchetPayoff", "StickyPayoff", "RatchetMaxPayoff", "RatchetMinPayoff", "StickyMaxPayoff", "StickyMinPayoff"], why = "`StickyRatchetPayoff` with `StickyRatchetBounds`" }
+"methods/finitedifferences/operators/modtriplebandlinearop.hpp" = { names = "*", why = "`lower_mut`, `diag_mut` and `upper_mut` of `TripleBandLinearOp`" }
+"methods/finitedifferences/trbdf2.hpp" = { names = ["TRBDF2"], why = "`TridiagonalTrBdf2`" }
+"pricingengines/vanilla/mcamericanengine.hpp" = { names = ["MakeMCAmericanEngine", "AmericanPathPricer"], why = "`with_` methods of the engine; the pricer is inside it" }
+"pricingengines/vanilla/mceuropeangjrgarchengine.hpp" = { names = ["MakeMCEuropeanGJRGARCHEngine", "EuropeanGJRGARCHPathPricer"], why = "`with_` methods of the engine; the pricer is inside it" }
+"pricingengines/vanilla/mceuropeanhestonengine.hpp" = { names = ["MakeMCEuropeanHestonEngine", "EuropeanHestonPathPricer"], why = "`with_` methods of the engine; the pricer is inside it" }
+"any.hpp" = { names = "*", why = "`std::any`" }
+"errors.hpp" = { names = "*", why = "`QlError`" }
+"processes/gsrprocesscore.hpp" = { names = "*", why = "`GsrProcessCore`" }
+"cashflow.hpp" = { names = ["earlier_than"], why = "cash flows are sorted by `date()`" }
+"cashflows/conundrumpricer.hpp" = { names = ["VanillaOptionPricer", "MarketQuotedOptionPricer", "HaganPricer"], why = "inside `AnalyticHaganPricer` and `NumericHaganPricer`" }
+"cashflows/coupon.hpp" = { names = ["coupon_cast"], why = "`CashFlow::as_coupon`" }
+"experimental/callablebonds/discretizedcallablefixedratebond.hpp" = { names = "*", why = "`DiscretizedCallableBond`" }
+"experimental/credit/basecorrelationstructure.hpp" = { names = ["BaseCorrelationTermStructure"], why = "`BaseCorrelationSurface`, from dates instead of tenors" }
+"experimental/credit/cdo.hpp" = { names = ["CDO"], why = "`SyntheticCdo` with `PoolLossModel`, `OneFactorCopulaPolicy` and `IntegralCdoEngine`" }
+"experimental/credit/correlationstructure.hpp" = { names = "*", why = "base class; `BaseCorrelationSurface`" }
+"experimental/credit/defaultevent.hpp" = { names = ["FailureToPayEvent", "BankruptcyEvent", "earlier_than"], why = "`DefaultEvent` with a `CreditEventType`" }
+"experimental/credit/defaultprobabilitykey.hpp" = { names = "*", why = "`DefaultKey`" }
+"experimental/credit/defaulttype.hpp" = { names = ["AtomicDefault", "DefaultType", "FailureToPay"], why = "`CreditEventType` and `CoveredEvent`" }
+"experimental/credit/distribution.hpp" = { names = ["ManipulateDistribution", "Distribution"], why = "`LossDistribution`, with points instead of a histogram" }
+"experimental/credit/interpolatedaffinehazardratecurve.hpp" = { names = ["AffineHazardRate"], why = "`InterpolatedAffineHazardRateCurve::bootstrapped`" }
+"experimental/credit/loss.hpp" = { names = "*", why = "a pair of a time and an amount" }
+"experimental/credit/lossdistribution.hpp" = { names = ["ProbabilityOfNEvents", "ProbabilityOfAtLeastNEvents", "BinomialProbabilityOfAtLeastNEvents", "LossDistBinomial", "LossDistMonteCarlo", "LossDist"], why = "constructors of `LossDistribution`; `probability_of_n_events` and `probability_of_at_least_n_events`" }
+"experimental/credit/onefactorcopula.hpp" = { names = "*", why = "`OneFactorCopulaPolicy`" }
+"experimental/credit/onefactorgaussiancopula.hpp" = { names = "*", why = "`OneFactorCopulaPolicy`" }
+"experimental/credit/onefactorstudentcopula.hpp" = { names = "*", why = "`OneFactorCopulaPolicy`" }
+"experimental/credit/pool.hpp" = { names = "*", why = "`Basket` holds its names; `Issuer::exposure`" }
+"experimental/credit/randomdefaultlatentmodel.hpp" = { names = ["RandomLM", "simEvent"], why = "`SimulatedDefaultModel`" }
+"experimental/credit/randomdefaultmodel.hpp" = { names = "*", why = "`SimulatedDefaultModel::default_times`" }
+"experimental/credit/randomlosslatentmodel.hpp" = { names = ["RandomLossLM", "simEvent"], why = "`SimulatedDefaultModel::with_random_recoveries`" }
+"experimental/credit/recoveryratemodel.hpp" = { names = "*", why = "recovery rates are arguments; `ConditionalLossModel` for the random ones" }
+"experimental/credit/recoveryratequote.hpp" = { names = "*", why = "`Seniority::conventional_recovery`" }
+"experimental/credit/spotlosslatentmodel.hpp" = { names = ["SpotRecoveryLatentModel"], why = "`SpotRecoveryModel`" }
+"experimental/exoticoptions/mceverestengine.hpp" = { names = ["MakeMCEverestEngine"], why = "`with_` methods of the engine" }
+"experimental/exoticoptions/mchimalayaengine.hpp" = { names = ["MakeMCHimalayaEngine"], why = "`with_` methods of the engine" }
+"experimental/exoticoptions/mcpagodaengine.hpp" = { names = ["MakeMCPagodaEngine"], why = "`with_` methods of the engine" }
+"experimental/finitedifferences/fdmexpextouinnervaluecalculator.hpp" = { names = "*", why = "inner values are closures" }
+"experimental/finitedifferences/fdmextoujumpmodelinnervalue.hpp" = { names = "*", why = "inner values are closures" }
+"experimental/finitedifferences/fdmextoujumpsolver.hpp" = { names = "*", why = "`FdmNdimSolver`" }
+"experimental/finitedifferences/fdmklugeextousolver.hpp" = { names = "*", why = "`FdmNdimSolver`" }
+"experimental/finitedifferences/fdmsimple2dextousolver.hpp" = { names = "*", why = "`FdmNdimSolver`" }
+"experimental/finitedifferences/fdmsimple3dextoujumpsolver.hpp" = { names = "*", why = "`FdmNdimSolver`" }
+"experimental/finitedifferences/fdmspreadpayoffinnervalue.hpp" = { names = "*", why = "inner values are closures" }
+"experimental/finitedifferences/fdmvppstepcondition.hpp" = { names = ["FdmVPPStepConditionParams", "FdmVPPStepConditionMesher"], why = "arguments of `FdmVppStepCondition`" }
+"experimental/finitedifferences/fdmvppstepconditionfactory.hpp" = { names = "*", why = "`FdmVppStepCondition`" }
+"experimental/lattices/extendedbinomialtree.hpp" = { names = ["ExtendedBinomialTree", "ExtendedEqualProbabilitiesBinomialTree", "ExtendedEqualJumpsBinomialTree"], why = "base classes; each tree implements `Tree`" }
+"experimental/math/latentmodel.hpp" = { names = ["LMIntegration", "IntegrationBase"], why = "inside `LatentModel`" }
+"experimental/math/piecewisefunction.hpp" = { names = "*", why = "a macro; a method of the types that use it" }
+"experimental/termstructures/crosscurrencyratehelpers.hpp" = { names = ["CrossCurrencySwapRateHelperBase", "CrossCurrencyBasisSwapRateHelperBase"], why = "base classes; `CrossCurrencyHelper`" }
+"experimental/variancegamma/variancegammamodel.hpp" = { names = "*", why = "only wraps the process: C++ has no calibration for it" }
+"experimental/volatility/sviinterpolation.hpp" = { names = ["Svi"], why = "`SviInterpolation`" }
+"handle.hpp" = { names = "*", why = "`Arc`; nothing is relinked" }
+"instruments/futures.hpp" = { names = ["Futures"], why = "`FuturesType` in `instruments/futures.rs`" }
+"math/comparison.hpp" = { names = ["earlier_than"], why = "sorting takes a key" }
+"math/integrals/gausslaguerrecosinepolynomial.hpp" = { names = ["GaussLaguerreTrigonometricBase"], why = "base class" }
+"math/interpolations/loginterpolation.hpp" = { names = ["DefaultLogCubic", "DefaultLogMixedLinearCubic"], why = "`Default` of the interpolators" }
+"math/randomnumbers/primitivepolynomials.hpp" = { names = "*", why = "the table in `math/src/randomnumbers`" }
+"math/statistics/sequencestatistics.hpp" = { names = ["DEFINE_SEQUENCE_STAT_CONST_METHOD_VOID"], why = "a macro" }
+"mathconstants.hpp" = { names = "*", why = "`std::f64::consts`" }
+"methods/finitedifferences/operators/fdmcirop.hpp" = { names = ["FdmCIREquityPart", "FdmCIRRatesPart", "FdmCIRMixedPart"], why = "inside `FdmCirOp`" }
+"methods/finitedifferences/solvers/fdmg2solver.hpp" = { names = "*", why = "inside `FdG2SwaptionEngine`" }
+"methods/finitedifferences/solvers/fdmhullwhitesolver.hpp" = { names = "*", why = "inside `FdHullWhiteSwaptionEngine`" }
+"methods/lattices/binomialtree.hpp" = { names = ["EqualProbabilitiesBinomialTree", "EqualJumpsBinomialTree"], why = "base classes; each tree implements `Tree`" }
+"methods/montecarlo/earlyexercisepathpricer.hpp" = { names = ["EarlyExerciseTraits"], why = "the type parameters of `EarlyExercisePathPricer`" }
+"methods/montecarlo/mctraits.hpp" = { names = "*", why = "the type parameters of `MonteCarloModel`" }
+"models/marketmodels/marketmodel.hpp" = { names = ["MarketModelFactory"], why = "models are rebuilt with their constructors" }
+"models/marketmodels/models/cotswaptofwdadapter.hpp" = { names = ["CotSwapToFwdAdapterFactory"], why = "models are rebuilt with their constructors" }
+"models/marketmodels/models/flatvol.hpp" = { names = ["FlatVolFactory"], why = "models are rebuilt with their constructors" }
+"models/marketmodels/models/fwdtocotswapadapter.hpp" = { names = ["FwdToCotSwapAdapterFactory"], why = "models are rebuilt with their constructors" }
+"pricingengine.hpp" = { names = ["GenericEngine"], why = "`PricingEngine<I>`" }
+"pricingengines/blackdeltacalculator.hpp" = { names = ["BlackDeltaPremiumAdjustedSolverClass", "BlackDeltaPremiumAdjustedMaxStrikeClass"], why = "closures inside `BlackDeltaCalculator`" }
+"pricingengines/forward/mcforwardeuropeanbsengine.hpp" = { names = ["MakeMCForwardEuropeanBSEngine"], why = "`with_` methods of the engine" }
+"pricingengines/forward/mcforwardeuropeanhestonengine.hpp" = { names = ["MakeMCForwardEuropeanHestonEngine"], why = "`with_` methods of the engine" }
+"pricingengines/greeks.hpp" = { names = ["defaultThetaPerDay"], why = "`OptionResults::theta_per_day`" }
+"pricingengines/latticeshortratemodelengine.hpp" = { names = "*", why = "each tree engine holds its model and grid" }
+"pricingengines/vanilla/fdblackscholesvanillaengine.hpp" = { names = ["MakeFdBlackScholesVanillaEngine"], why = "`with_` methods of the engine" }
+"pricingengines/vanilla/fdhestonvanillaengine.hpp" = { names = ["MakeFdHestonVanillaEngine"], why = "`with_` methods of the engine" }
+"quote.hpp" = { names = ["handleFromVariant"], why = "constructors take a quote or a number" }
+"quotes/compositequote.hpp" = { names = ["makeCompositeQuote"], why = "`CompositeQuote::new`" }
+"quotes/derivedquote.hpp" = { names = ["makeDerivedQuote"], why = "`DerivedQuote::new`" }
+"quotes/simplequote.hpp" = { names = ["makeQuoteHandle"], why = "`SimpleQuote::new`" }
+"settings.hpp" = { names = "*", why = "the evaluation date and the other settings are arguments" }
+"termstructures/bootstraperror.hpp" = { names = "*", why = "a closure inside the bootstrap" }
+"termstructures/bootstraphelper.hpp" = { names = ["RelativeDateBootstrapHelper"], why = "helpers take the evaluation date" }
+"termstructures/localbootstrap.hpp" = { names = ["PenaltyFunction"], why = "inside `LocalBootstrap`" }
+"termstructures/multicurve.hpp" = { names = ["MultiCurveBootstrapProvider"], why = "`MultiCurveBootstrappedSpec`" }
+"termstructures/yield/bondhelpers.hpp" = { names = ["FixedRateBondHelper", "CPIBondHelper"], why = "`fixed_rate_bond_helper` and `cpi_bond_helper` in `engines/src/ratehelpers/bond.rs`" }
+"termstructures/yield/spreadbootstraptraits.hpp" = { names = "*", why = "the traits of the spreaded curves" }
+"time/date.hpp" = { names = ["formatted_date", "iso_date", "iso_datetime", "long_date", "short_date", "hash_value"], why = "`to_iso_string`, `to_long_string`, `to_short_string`; `Hash`" }
+"time/period.hpp" = { names = ["long_period", "short_period"], why = "`Display`" }
+"time/weekday.hpp" = { names = ["long_weekday", "short_weekday", "shortest_weekday"], why = "`Display`" }
+"utilities/dataformatters.hpp" = { names = ["checknull", "power_of_two"], why = "`format!` and `Display`" }
+
+[cpp]
+"auto_link.hpp" = "build configuration"
+"config.ansi.hpp" = "build configuration"
+"config.mingw.hpp" = "build configuration"
+"config.msvc.hpp" = "build configuration"
+"config.sun.hpp" = "build configuration"
+"instruments/simplifynotificationgraph.hpp" = "nothing is notified"
+"methods/finitedifferences/operatortraits.hpp" = "type parameters"
+"methods/finitedifferences/schemes/boundaryconditionschemehelper.hpp" = "a loop over the conditions"
+"methods/lattices/lattice1d.hpp" = "curiously recurring template"
+"patterns/curiouslyrecurring.hpp" = "curiously recurring template"
+"patterns/lazyobject.hpp" = "values are computed when asked for, not cached"
+"patterns/observable.hpp" = "instruments and curves don't change, so nothing is notified"
+"patterns/singleton.hpp" = "no global state"
+"patterns/visitor.hpp" = "traits and enums"
+"pricingengines/genericmodelengine.hpp" = "engines hold their model"
+"qldefines.hpp" = "build configuration"
+"shared_ptr.hpp" = "`Arc`"
+"termstructures/yield/derivedtermstructure.hpp" = "a base class that forwards to another curve; a curve holds the one it is built on"
+"userconfig.hpp" = "build configuration"
+"utilities/clone.hpp" = "`Clone`"
+"utilities/null.hpp" = "`Option`"
+"utilities/null_deleter.hpp" = "shared pointers"
+"utilities/observablevalue.hpp" = "nothing is notified"
+"utilities/steppingiterator.hpp" = "`Iterator::step_by`"
+"utilities/tracing.hpp" = "debugging macros"
+"utilities/variants.hpp" = "`match`"
+"version.hpp" = "`CARGO_PKG_VERSION`"
