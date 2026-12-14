@@ -255,13 +255,13 @@ Because `tools/rustingale-mcp` path-depends on `crates/rustingale` and its 12 su
 
 ```dockerfile
 # syntax=docker/dockerfile:1
-FROM rust:1.88-slim-bookworm AS builder
+FROM rust:1.100-slim-bookworm AS builder
 WORKDIR /workspace
 
 # Copy workspace manifests first for dependency caching
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-COPY tools/rustingale-mcp/Cargo.toml ./tools/rustingale-mcp/Cargo.toml
+COPY tools/rustingale-mcp/Cargo.toml tools/rustingale-mcp/Cargo.lock ./tools/rustingale-mcp/
 
 # Build actual MCP server binary
 COPY tools/rustingale-mcp/src ./tools/rustingale-mcp/src
@@ -279,7 +279,7 @@ USER nonroot:nonroot
 ENTRYPOINT ["/app/rustingale-mcp"]
 ```
 
-*(Note: `rmcp 3.13` sets `rust-version = "1.88"`, and `edition = "2024"` requires Rust 1.85+, so `rust:1.88-slim-bookworm` or newer is required.)*
+*(Note: `rmcp 3.13` sets an MSRV of `1.88`, while the local toolchain uses Rust `1.100.0`; `rust:1.100-slim-bookworm` keeps Docker builds aligned with local builds.)*
 
 ### Local Compose (`tools/rustingale-mcp/docker-compose.yml`)
 ```yaml

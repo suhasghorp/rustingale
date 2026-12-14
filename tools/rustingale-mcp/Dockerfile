@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM rust:1.88-slim-bookworm AS builder
+FROM rust:1.100-slim-bookworm AS builder
 WORKDIR /workspace
 
 # Copy workspace manifests and library crates first for layer caching
