@@ -138,6 +138,8 @@ pub struct MultiPathGenerator<G: SequenceGenerator> {
     generator: G,
     time_grid: TimeGrid,
     temp: Array,
+    asset: Vec<Real>,
+    next_asset: Vec<Real>,
     next_sample: Sample<MultiPath>,
 }
 
@@ -175,13 +177,16 @@ impl<G: SequenceGenerator> MultiPathGenerator<G> {
             process.factors()
         );
         let factors = process.factors();
-        let next_mp = MultiPath::new(process.size(), time_grid)?;
+        let size = process.size();
+        let next_mp = MultiPath::new(size, time_grid)?;
         Ok(Self {
             brownian_bridge,
             process,
             generator,
             time_grid: time_grid.clone(),
             temp: Array::new(factors),
+            asset: vec![0.0; size],
+            next_asset: vec![0.0; size],
             next_sample: Sample::new(next_mp, 1.0),
         })
     }
@@ -212,9 +217,9 @@ impl<G: SequenceGenerator> MultiPathGenerator<G> {
         self.next_sample.weight = sequence.weight;
 
         let path = &mut self.next_sample.value;
-        let mut asset = self.process.initial_values();
-        for j in 0..m {
-            path[j][0] = asset[j];
+        self.process.initial_values_into(&mut self.asset);
+        for (j, &val) in self.asset.iter().enumerate() {
+            path[j][0] = val;
         }
 
         let path_len = path.path_size();
@@ -226,9 +231,16 @@ impl<G: SequenceGenerator> MultiPathGenerator<G> {
                 let v = sequence.value[offset + k];
                 *temp_k = if antithetic { -v } else { v };
             }
-            asset = self.process.evolve(t, &asset, dt, &self.temp)?;
+            self.process.evolve_into(
+                t,
+                &self.asset,
+                dt,
+                self.temp.as_slice(),
+                &mut self.next_asset,
+            )?;
+            std::mem::swap(&mut self.asset, &mut self.next_asset);
             for j in 0..m {
-                path[j][i] = asset[j];
+                path[j][i] = self.asset[j];
             }
         }
         Ok(&self.next_sample)

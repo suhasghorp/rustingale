@@ -247,10 +247,6 @@ pub trait YieldTermStructure: TermStructure {
     /// Returns the forward interest rate between times `t1` and `t2` using the curve's day counter.
     ///
     /// If `t1 == t2`, returns the instantaneous forward rate approximated with `dt = 0.0001`.
-    #[expect(
-        clippy::float_cmp,
-        reason = "exact t1 == t2 guard matching QuantLib C++"
-    )]
     fn forward_rate_time(
         &self,
         t1: Time,
@@ -259,24 +255,40 @@ pub trait YieldTermStructure: TermStructure {
         freq: Frequency,
         extrapolate: bool,
     ) -> Result<InterestRate> {
-        if t1 == t2 {
-            self.check_range_time(t1, extrapolate)?;
-            let t1_adj = (t1 - FINITE_DIFF_DT / 2.0).max(0.0);
-            let t2_adj = t1_adj + FINITE_DIFF_DT;
-            let compound = self.discount_time(t1_adj, true)? / self.discount_time(t2_adj, true)?;
-            InterestRate::implied_rate(
-                compound,
-                self.day_counter().clone(),
-                comp,
-                freq,
-                FINITE_DIFF_DT,
-            )
-        } else {
-            ql_require!(t2 > t1, "t1 ({t1}) >= t2 ({t2})");
-            let compound =
-                self.discount_time(t1, extrapolate)? / self.discount_time(t2, extrapolate)?;
-            InterestRate::implied_rate(compound, self.day_counter().clone(), comp, freq, t2 - t1)
-        }
+        default_forward_rate_time(self, t1, t2, comp, freq, extrapolate)
+    }
+}
+
+/// Shared default [`YieldTermStructure::forward_rate_time`] implementation.
+#[expect(
+    clippy::float_cmp,
+    reason = "exact t1 == t2 guard matching QuantLib C++"
+)]
+pub(crate) fn default_forward_rate_time<T: YieldTermStructure + ?Sized>(
+    curve: &T,
+    t1: Time,
+    t2: Time,
+    comp: Compounding,
+    freq: Frequency,
+    extrapolate: bool,
+) -> Result<InterestRate> {
+    if t1 == t2 {
+        curve.check_range_time(t1, extrapolate)?;
+        let t1_adj = (t1 - FINITE_DIFF_DT / 2.0).max(0.0);
+        let t2_adj = t1_adj + FINITE_DIFF_DT;
+        let compound = curve.discount_time(t1_adj, true)? / curve.discount_time(t2_adj, true)?;
+        InterestRate::implied_rate(
+            compound,
+            curve.day_counter().clone(),
+            comp,
+            freq,
+            FINITE_DIFF_DT,
+        )
+    } else {
+        ql_require!(t2 > t1, "t1 ({t1}) >= t2 ({t2})");
+        let compound =
+            curve.discount_time(t1, extrapolate)? / curve.discount_time(t2, extrapolate)?;
+        InterestRate::implied_rate(compound, curve.day_counter().clone(), comp, freq, t2 - t1)
     }
 }
 

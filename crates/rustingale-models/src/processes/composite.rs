@@ -79,6 +79,19 @@ impl StochasticProcess for StochasticProcessArray {
         Array::from_vec(self.processes.iter().map(|p| p.x0()).collect())
     }
 
+    fn initial_values_into(&self, out: &mut [Real]) {
+        assert_eq!(
+            out.len(),
+            self.processes.len(),
+            "output length {} does not match process size {}",
+            out.len(),
+            self.processes.len()
+        );
+        for (dst, p) in out.iter_mut().zip(&self.processes) {
+            *dst = p.x0();
+        }
+    }
+
     fn drift(&self, t: Time, x: &Array) -> Result<Array> {
         ql_require!(
             x.len() == self.processes.len(),
@@ -153,26 +166,44 @@ impl StochasticProcess for StochasticProcessArray {
     }
 
     fn evolve(&self, t0: Time, x0: &Array, dt: Time, dw: &Array) -> Result<Array> {
+        let mut out = vec![0.0; self.processes.len()];
+        self.evolve_into(t0, x0.as_slice(), dt, dw.as_slice(), &mut out)?;
+        Ok(Array::from_vec(out))
+    }
+
+    fn evolve_into(
+        &self,
+        t0: Time,
+        x0: &[Real],
+        dt: Time,
+        dw: &[Real],
+        out: &mut [Real],
+    ) -> Result<()> {
+        let n = self.processes.len();
         ql_require!(
-            x0.len() == self.processes.len(),
-            "state length {} does not match process size {}",
+            x0.len() == n,
+            "state length {} does not match process size {n}",
             x0.len(),
-            self.processes.len()
         );
         ql_require!(
-            dw.len() == self.sqrt_correlation.columns(),
-            "dw length {} does not match factor count {}",
-            dw.len(),
-            self.sqrt_correlation.columns()
+            out.len() == n,
+            "output length {} does not match process size {n}",
+            out.len(),
         );
-        let dz = &self.sqrt_correlation * dw;
-        Ok(Array::from_vec(
-            self.processes
-                .iter()
-                .enumerate()
-                .map(|(i, p)| p.evolve(t0, x0[i], dt, dz[i]))
-                .collect(),
-        ))
+        let cols = self.sqrt_correlation.columns();
+        ql_require!(
+            dw.len() == cols,
+            "dw length {} does not match factor count {cols}",
+            dw.len(),
+        );
+        for (i, p) in self.processes.iter().enumerate() {
+            let mut dz = 0.0;
+            for (k, &dw_k) in dw.iter().enumerate() {
+                dz += self.sqrt_correlation[(i, k)] * dw_k;
+            }
+            out[i] = p.evolve(t0, x0[i], dt, dz);
+        }
+        Ok(())
     }
 
     fn apply(&self, x0: &Array, dx: &Array) -> Result<Array> {

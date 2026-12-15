@@ -221,7 +221,7 @@ impl AmericanBasketPathPricer {
         let mut basis = LsmBasisSystem::multi_path_basis_system(assets, order, polynomial_type)?;
         let in_basis = payoff.clone();
         basis.push(Arc::new(move |state: &Array| {
-            scaled_payoff(&in_basis, scaling, state)
+            scaled_payoff(&in_basis, scaling, state.as_slice())
         }));
         Ok(Self {
             payoff,
@@ -233,16 +233,26 @@ impl AmericanBasketPathPricer {
 }
 
 /// The payoff on the scaled `state`.
-fn scaled_payoff(payoff: &BasketPayoff, scaling: Real, state: &Array) -> Real {
+fn scaled_payoff(payoff: &BasketPayoff, scaling: Real, state: &[Real]) -> Real {
     let value = payoff
-        .accumulate(state.as_slice())
+        .accumulate(state)
         .expect("the basket was checked against the number of assets");
     payoff.base_payoff().value(value / scaling)
 }
 
 impl EarlyExercisePathPricer<MultiPath, Array> for AmericanBasketPathPricer {
     fn exercise_value(&self, path: &MultiPath, t: Size) -> Real {
-        scaled_payoff(&self.payoff, self.scaling, &self.state(path, t))
+        debug_assert_eq!(path.asset_number(), self.assets, "invalid multipath");
+        if self.assets <= 8 {
+            let mut buf = [0.0; 8];
+            for (dst, p) in buf[..self.assets].iter_mut().zip(path.paths()) {
+                *dst = p.value(t) * self.scaling;
+            }
+            scaled_payoff(&self.payoff, self.scaling, &buf[..self.assets])
+        } else {
+            let state = self.state(path, t);
+            scaled_payoff(&self.payoff, self.scaling, state.as_slice())
+        }
     }
 
     fn state(&self, path: &MultiPath, t: Size) -> Array {

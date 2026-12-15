@@ -114,6 +114,12 @@ impl StochasticProcess for ExtOuWithJumpsProcess {
         vec![self.diffusive.x0(), self.y0].into()
     }
 
+    fn initial_values_into(&self, out: &mut [Real]) {
+        assert_eq!(out.len(), 2, "two state variables required");
+        out[0] = self.diffusive.x0();
+        out[1] = self.y0;
+    }
+
     /// Without the jumps.
     fn drift(&self, t: Time, x: &Array) -> Result<Array> {
         ql_require!(x.len() == 2, "two state variables required");
@@ -130,15 +136,26 @@ impl StochasticProcess for ExtOuWithJumpsProcess {
     }
 
     fn evolve(&self, t0: Time, x0: &Array, dt: Time, dw: &Array) -> Result<Array> {
+        let mut out = vec![0.0; 2];
+        self.evolve_into(t0, x0.as_slice(), dt, dw.as_slice(), &mut out)?;
+        Ok(out.into())
+    }
+
+    fn evolve_into(
+        &self,
+        t0: Time,
+        x0: &[Real],
+        dt: Time,
+        dw: &[Real],
+        out: &mut [Real],
+    ) -> Result<()> {
         ql_require!(
-            x0.len() == 2 && dw.len() == 3,
+            x0.len() == 2 && dw.len() == 3 && out.len() == 2,
             "two state variables and three draws required"
         );
-        Ok(vec![
-            self.diffusive.evolve(t0, x0[0], dt, dw[0]),
-            self.evolve_jumps(x0[1], dt, dw[1], dw[2]),
-        ]
-        .into())
+        out[0] = self.diffusive.evolve(t0, x0[0], dt, dw[0]);
+        out[1] = self.evolve_jumps(x0[1], dt, dw[1], dw[2]);
+        Ok(())
     }
 
     fn as_process(&self) -> &dyn StochasticProcess {

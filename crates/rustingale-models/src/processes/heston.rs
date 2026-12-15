@@ -1475,6 +1475,10 @@ impl StochasticProcess for HestonSLVProcess {
         self.heston_process.initial_values()
     }
 
+    fn initial_values_into(&self, out: &mut [Real]) {
+        self.heston_process.initial_values_into(out);
+    }
+
     fn apply(&self, x0: &Array, dx: &Array) -> Result<Array> {
         self.heston_process.apply(x0, dx)
     }
@@ -1512,13 +1516,25 @@ impl StochasticProcess for HestonSLVProcess {
     }
 
     fn evolve(&self, t0: Time, x0: &Array, dt: Time, dw: &Array) -> Result<Array> {
+        let mut out = vec![0.0; 2];
+        self.evolve_into(t0, x0.as_slice(), dt, dw.as_slice(), &mut out)?;
+        Ok(Array::from_vec(out))
+    }
+
+    fn evolve_into(
+        &self,
+        t0: Time,
+        x0: &[Real],
+        dt: Time,
+        dw: &[Real],
+        out: &mut [Real],
+    ) -> Result<()> {
         ql_require!(
-            x0.len() == 2 && dw.len() >= 2,
+            x0.len() == 2 && dw.len() >= 2 && out.len() == 2,
             "HestonSLV evolve requires length-2 state and >=2 factors"
         );
         ql_require!(dt >= 0.0, "negative dt ({dt}) in HestonSLVProcess::evolve");
 
-        let mut ret_val = Array::new(2);
         let ex = (-self.kappa * dt).exp();
         let m = self.theta + (x0[1] - self.theta) * ex;
         let s2 = x0[1] * self.mixed_sigma * self.mixed_sigma * ex / self.kappa * (1.0 - ex)
@@ -1531,12 +1547,12 @@ impl StochasticProcess for HestonSLVProcess {
             let b2 = 2.0 / psi - 1.0 + (2.0 / psi * (2.0 / psi - 1.0)).sqrt();
             let b = b2.sqrt();
             let a = m / (1.0 + b2);
-            ret_val[1] = a * (b + dw[1]) * (b + dw[1]);
+            out[1] = a * (b + dw[1]) * (b + dw[1]);
         } else {
             let p = (psi - 1.0) / (psi + 1.0);
             let beta = (1.0 - p) / m;
             let u = CumulativeNormalDistribution::standard().value(dw[1]);
-            ret_val[1] = if u <= p {
+            out[1] = if u <= p {
                 0.0
             } else {
                 ((1.0 - p) / (1.0 - u)).ln() / beta
@@ -1566,19 +1582,18 @@ impl StochasticProcess for HestonSLVProcess {
         let mu = r - q;
         let rho1 = (1.0 - self.rho * self.rho).sqrt();
         let l_0 = self.leverage_fct.local_vol_time(t0, x0[0], true)?;
-        let mid_v = f64::midpoint(x0[1], ret_val[1]);
+        let mid_v = f64::midpoint(x0[1], out[1]);
         let v_0 = mid_v * l_0 * l_0;
 
-        ret_val[0] = x0[0]
+        out[0] = x0[0]
             * (mu * dt - 0.5 * v_0 * dt
                 + self.rho / self.mixed_sigma
                     * l_0
-                    * (ret_val[1] - self.kappa * self.theta * dt + mid_v * self.kappa * dt
-                        - x0[1])
+                    * (out[1] - self.kappa * self.theta * dt + mid_v * self.kappa * dt - x0[1])
                 + rho1 * (v_0 * dt).sqrt() * dw[0])
                 .exp();
 
-        Ok(ret_val)
+        Ok(())
     }
 
     fn time(&self, date: Date) -> Result<Time> {

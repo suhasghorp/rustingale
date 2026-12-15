@@ -1,9 +1,9 @@
 //! Flat forward interest-rate curve matching `ql/termstructures/yield/flatforward.{hpp,cpp}`.
 
-use crate::termstructure::{TermStructureHeader, impl_term_structure_boilerplate};
-use crate::yields::yield_term_structure::YieldTermStructure;
+use crate::termstructure::{TermStructure, TermStructureHeader, impl_term_structure_boilerplate};
+use crate::yields::yield_term_structure::{YieldTermStructure, default_forward_rate_time};
 use rustingale_core::{
-    Compounding, DiscountFactor, Natural, Quote, Rate, Result, SimpleQuote, Time,
+    Compounding, DiscountFactor, Natural, Quote, Rate, Result, SimpleQuote, Time, ql_require,
 };
 use rustingale_time::calendars::NullCalendar;
 use rustingale_time::{Calendar, Date, DayCounter, Frequency, InterestRate};
@@ -181,5 +181,35 @@ impl YieldTermStructure for FlatForward {
                 rate.discount_factor(t)
             }
         }
+    }
+
+    #[expect(
+        clippy::float_cmp,
+        reason = "exact t1 == t2 guard matching QuantLib C++"
+    )]
+    fn forward_rate_time(
+        &self,
+        t1: Time,
+        t2: Time,
+        comp: Compounding,
+        freq: Frequency,
+        extrapolate: bool,
+    ) -> Result<InterestRate> {
+        if self.compounding == Compounding::Continuous && comp == Compounding::Continuous {
+            if t1 == t2 {
+                self.check_range_time(t1, extrapolate)?;
+            } else {
+                ql_require!(t2 > t1, "t1 ({t1}) >= t2 ({t2})");
+                self.check_range_time(t1, extrapolate)?;
+                self.check_range_time(t2, extrapolate)?;
+            }
+            return InterestRate::new(
+                self.forward.value()?,
+                self.header.day_counter().clone(),
+                comp,
+                freq,
+            );
+        }
+        default_forward_rate_time(self, t1, t2, comp, freq, extrapolate)
     }
 }

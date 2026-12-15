@@ -635,8 +635,8 @@ impl HestonSlvFdmModel {
                 .map(|&lx| lx.exp())
                 .collect();
             let v_arr = Array::from_slice(mesher.meshers()[1].locations());
-            let v_p_weight = (trafo_type == FdmSquareRootTransform::Power)
-                .then(|| v_arr.powf(alpha - 1.0));
+            let v_p_weight =
+                (trafo_type == FdmSquareRootTransform::Power).then(|| v_arr.powf(alpha - 1.0));
             let v_vp_weight = match trafo_type {
                 FdmSquareRootTransform::Log => v_arr.exp(),
                 FdmSquareRootTransform::Power => v_arr.powf(alpha),
@@ -795,9 +795,9 @@ impl HestonSlvMcModel {
         );
 
         let (dc, ref_date) = {
-            let model = heston_model.read().map_err(|_| {
-                QlError::InvalidOperation("heston model lock poisoned".into())
-            })?;
+            let model = heston_model
+                .read()
+                .map_err(|_| QlError::InvalidOperation("heston model lock poisoned".into()))?;
             let r_ts = model.process().risk_free_rate();
             (r_ts.day_counter().clone(), r_ts.reference_date())
         };
@@ -917,8 +917,9 @@ impl HestonSlvMcModel {
             }
         }
 
-        let mut x0 = Array::new(2);
-        let mut dw = Array::new(2);
+        let mut x0 = [0.0_f64; 2];
+        let mut x1 = [0.0_f64; 2];
+        let mut dw = [0.0_f64; 2];
         let mut col_vals = vec![0.0; self.n_bins];
 
         for n in 1..n_times {
@@ -931,12 +932,12 @@ impl HestonSlvMcModel {
                 let idx = (i * time_steps + (n - 1)) * 2;
                 dw[0] = paths[idx];
                 dw[1] = paths[idx + 1];
-                let evolved = slv_process.evolve(t, &x0, dt, &dw)?;
-                pair.0 = evolved[0];
-                pair.1 = evolved[1];
+                slv_process.evolve_into(t, &x0, dt, &dw, &mut x1)?;
+                pair.0 = x1[0];
+                pair.1 = x1[1];
             }
 
-            pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            pairs.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
 
             let mut s = 0_usize;
             for i in 0..self.n_bins {
@@ -959,9 +960,9 @@ impl HestonSlvMcModel {
         }
 
         let final_surface = {
-            let guard = lev_surface.read().map_err(|_| {
-                QlError::InvalidOperation("leverage surface lock poisoned".into())
-            })?;
+            let guard = lev_surface
+                .read()
+                .map_err(|_| QlError::InvalidOperation("leverage surface lock poisoned".into()))?;
             guard.clone()
         };
         Ok(final_surface)

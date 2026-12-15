@@ -72,6 +72,13 @@ impl StochasticProcess for KlugeExtOuProcess {
         vec![self.power.diffusive().x0(), self.power.y0(), self.fuel.x0()].into()
     }
 
+    fn initial_values_into(&self, out: &mut [Real]) {
+        assert_eq!(out.len(), 3, "three state variables required");
+        out[0] = self.power.diffusive().x0();
+        out[1] = self.power.y0();
+        out[2] = self.fuel.x0();
+    }
+
     /// Without the jumps.
     fn drift(&self, t: Time, x: &Array) -> Result<Array> {
         ql_require!(x.len() == 3, "three state variables required");
@@ -96,17 +103,28 @@ impl StochasticProcess for KlugeExtOuProcess {
     }
 
     fn evolve(&self, t0: Time, x0: &Array, dt: Time, dw: &Array) -> Result<Array> {
+        let mut out = vec![0.0; 3];
+        self.evolve_into(t0, x0.as_slice(), dt, dw.as_slice(), &mut out)?;
+        Ok(out.into())
+    }
+
+    fn evolve_into(
+        &self,
+        t0: Time,
+        x0: &[Real],
+        dt: Time,
+        dw: &[Real],
+        out: &mut [Real],
+    ) -> Result<()> {
         ql_require!(
-            x0.len() == 3 && dw.len() == 4,
+            x0.len() == 3 && dw.len() == 4 && out.len() == 3,
             "three state variables and four draws required"
         );
         let dz = dw[3] * self.orthogonal() + dw[0] * self.rho;
-        Ok(vec![
-            self.power.diffusive().evolve(t0, x0[0], dt, dw[0]),
-            self.power.evolve_jumps(x0[1], dt, dw[1], dw[2]),
-            self.fuel.evolve(t0, x0[2], dt, dz),
-        ]
-        .into())
+        out[0] = self.power.diffusive().evolve(t0, x0[0], dt, dw[0]);
+        out[1] = self.power.evolve_jumps(x0[1], dt, dw[1], dw[2]);
+        out[2] = self.fuel.evolve(t0, x0[2], dt, dz);
+        Ok(())
     }
 
     fn as_process(&self) -> &dyn StochasticProcess {

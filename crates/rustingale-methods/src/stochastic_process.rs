@@ -228,6 +228,20 @@ pub trait StochasticProcess: Send + Sync {
     /// Initial state vector $\mathbf{x}_0$.
     fn initial_values(&self) -> Array;
 
+    /// Writes the initial state vector $\mathbf{x}_0$ into `out` without allocating
+    /// when overridden by a process.
+    fn initial_values_into(&self, out: &mut [Real]) {
+        let init = self.initial_values();
+        assert_eq!(
+            out.len(),
+            init.len(),
+            "output length {} does not match state size {}",
+            out.len(),
+            init.len()
+        );
+        out.copy_from_slice(init.as_slice());
+    }
+
     /// Drift vector $\mu(t, \mathbf{x})$.
     fn drift(&self, t: Time, x: &Array) -> Result<Array>;
 
@@ -259,6 +273,34 @@ pub trait StochasticProcess: Send + Sync {
         let sigma = self.std_deviation(t0, x0, dt)?;
         let shock = &sigma * dw;
         self.apply(&mu, &shock)
+    }
+
+    /// Evolves the state over $\Delta t$ given standard normal draws `dw`, writing
+    /// the new state into `out` without allocating when overridden by a process.
+    fn evolve_into(
+        &self,
+        t0: Time,
+        x0: &[Real],
+        dt: Time,
+        dw: &[Real],
+        out: &mut [Real],
+    ) -> Result<()> {
+        let size = self.size();
+        ql_require!(
+            out.len() == size,
+            "output length {} does not match state size {size}",
+            out.len()
+        );
+        let x0_arr = Array::from_vec(x0.to_vec());
+        let dw_arr = Array::from_vec(dw.to_vec());
+        let evolved = self.evolve(t0, &x0_arr, dt, &dw_arr)?;
+        ql_require!(
+            evolved.len() == size,
+            "evolved length {} does not match state size {size}",
+            evolved.len()
+        );
+        out.copy_from_slice(evolved.as_slice());
+        Ok(())
     }
 
     /// Applies an increment `dx` to state `x0` (default: $\mathbf{x}_0 + \Delta \mathbf{x}$).
