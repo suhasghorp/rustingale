@@ -483,6 +483,222 @@ struct RkWorkspace<'a, T> {
     yout: Vec<T>,
 }
 
+/// Precomputed grid weights for [`FractionalAdams`], eliminating repeated power evaluations
+/// and temporary weight allocations across solves with the same `(alpha, t_max, steps)`.
+#[derive(Debug, Clone)]
+pub struct FractionalAdamsPlan {
+    dt: Real,
+    dt_alpha_g1: Real,
+    dt_alpha_g2: Real,
+    steps: Size,
+    pred_0: Vec<Real>,
+    a0: Vec<Real>,
+    pred_rev: Vec<Real>,
+    corr_rev: Vec<Real>,
+}
+
+/// Reusable Struct-of-Arrays workspace for [`FractionalAdamsPlan::solve_complex_into`].
+#[derive(Debug, Clone, Default)]
+pub struct FractionalAdamsComplexWorkspace {
+    y: Vec<Complex64>,
+    f_re: Vec<Real>,
+    f_im: Vec<Real>,
+}
+
+impl FractionalAdamsComplexWorkspace {
+    /// Allocates a workspace sized for `steps`.
+    pub fn new(steps: Size) -> Self {
+        Self {
+            y: vec![Complex64::new(0.0, 0.0); steps + 1],
+            f_re: vec![0.0; steps + 1],
+            f_im: vec![0.0; steps + 1],
+        }
+    }
+
+    /// Solution trajectory produced by the most recent solve.
+    #[inline]
+    pub fn y(&self) -> &[Complex64] {
+        &self.y
+    }
+
+    fn ensure_len(&mut self, len: Size) {
+        if self.y.len() != len {
+            self.y.resize(len, Complex64::new(0.0, 0.0));
+            self.f_re.resize(len, 0.0);
+            self.f_im.resize(len, 0.0);
+        }
+    }
+}
+
+impl FractionalAdamsPlan {
+    /// Precomputes Adams predictor-corrector weights for order `alpha` in `(0, 1]`,
+    /// horizon `t_max > 0`, and `steps > 0`.
+    pub fn new(alpha: Real, t_max: Real, steps: Size) -> Result<Self> {
+        ql_require!(
+            alpha > 0.0 && alpha <= 1.0,
+            "fractional order alpha ({alpha}) must be in (0, 1]"
+        );
+        ql_require!(t_max > 0.0, "t_max ({t_max}) must be positive");
+        ql_require!(steps > 0, "at least one step required");
+
+        let dt = t_max / (steps as Real);
+        let dt_alpha = dt.powf(alpha);
+        let dt_alpha_g1 = dt_alpha / libm::tgamma(alpha + 1.0);
+        let dt_alpha_g2 = dt_alpha / libm::tgamma(alpha + 2.0);
+
+        let mut alpha_powers = vec![0.0; steps + 2];
+        let mut alpha_plus_one_powers = vec![0.0; steps + 2];
+        for k in 0..=(steps + 1) {
+            alpha_powers[k] = (k as Real).powf(alpha);
+            alpha_plus_one_powers[k] = alpha_powers[k] * (k as Real);
+        }
+
+        let mut pred_0 = vec![0.0; steps];
+        let mut a0 = vec![0.0; steps];
+        let mut pred_rev = vec![0.0; steps];
+        let mut corr_rev = vec![0.0; steps];
+        for k in 0..steps {
+            let pw = alpha_powers[k + 1] - alpha_powers[k];
+            let cw = alpha_plus_one_powers[k + 2] + alpha_plus_one_powers[k]
+                - 2.0 * alpha_plus_one_powers[k + 1];
+            pred_0[k] = pw;
+            a0[k] = alpha_plus_one_powers[k] - ((k as Real) - alpha) * alpha_powers[k + 1];
+            let rev_idx = steps - 1 - k;
+            pred_rev[rev_idx] = pw;
+            corr_rev[rev_idx] = cw;
+        }
+
+        Ok(Self {
+            dt,
+            dt_alpha_g1,
+            dt_alpha_g2,
+            steps,
+            pred_0,
+            a0,
+            pred_rev,
+            corr_rev,
+        })
+    }
+
+    /// Computes solution values on the uniform grid $\{0, \Delta t, \ldots, t_{\max}\}$.
+    pub fn solve<T: OdeScalar, F: Fn(Real, T) -> T>(&self, ode: F, y0: T) -> Vec<T> {
+        let steps = self.steps;
+        let mut y = vec![T::zero(); steps + 1];
+        let mut f = vec![T::zero(); steps + 1];
+        y[0] = y0;
+        f[0] = ode(0.0, y0);
+
+        for n in 0..steps {
+            let t_next = ((n + 1) as Real) * self.dt;
+            let mut predictor_sum = f[0].scale(self.pred_0[n]);
+            let mut corrector_sum = f[0].scale(self.a0[n]);
+
+            let pr = &self.pred_rev[(steps - n)..steps];
+            let cr = &self.corr_rev[(steps - n)..steps];
+            for ((&f_j, &predictor), &corrector) in f[1..=n].iter().zip(pr).zip(cr) {
+                predictor_sum = predictor_sum.add(f_j.scale(predictor));
+                corrector_sum = corrector_sum.add(f_j.scale(corrector));
+            }
+
+            let y_p = y0.add(predictor_sum.scale(self.dt_alpha_g1));
+            corrector_sum = corrector_sum.add(ode(t_next, y_p));
+
+            y[n + 1] = y0.add(corrector_sum.scale(self.dt_alpha_g2));
+            f[n + 1] = ode(t_next, y[n + 1]);
+        }
+
+        y
+    }
+
+    /// Solves a complex-valued scalar FDE into `ws` with zero heap allocations once sized.
+    pub fn solve_complex_into<F>(
+        &self,
+        ode: F,
+        y0: Complex64,
+        ws: &mut FractionalAdamsComplexWorkspace,
+    ) where
+        F: Fn(Real, Complex64) -> Complex64,
+    {
+        let steps = self.steps;
+        ws.ensure_len(steps + 1);
+        ws.y[0] = y0;
+        let f0 = ode(0.0, y0);
+        ws.f_re[0] = f0.re;
+        ws.f_im[0] = f0.im;
+
+        for n in 0..steps {
+            let t_next = ((n + 1) as Real) * self.dt;
+            let fr = &ws.f_re[1..=n];
+            let fi = &ws.f_im[1..=n];
+            let pr = &self.pred_rev[(steps - n)..steps];
+            let cr = &self.corr_rev[(steps - n)..steps];
+
+            let mut pr_acc = [0.0_f64; 4];
+            let mut pi_acc = [0.0_f64; 4];
+            let mut cr_acc = [0.0_f64; 4];
+            let mut ci_acc = [0.0_f64; 4];
+
+            let mut chunks_fr = fr.chunks_exact(4);
+            let mut chunks_fi = fi.chunks_exact(4);
+            let mut chunks_pr = pr.chunks_exact(4);
+            let mut chunks_cr = cr.chunks_exact(4);
+
+            for (((fr4, fi4), pr4), cr4) in chunks_fr
+                .by_ref()
+                .zip(chunks_fi.by_ref())
+                .zip(chunks_pr.by_ref())
+                .zip(chunks_cr.by_ref())
+            {
+                for k in 0..4 {
+                    let p = pr4[k];
+                    let c = cr4[k];
+                    let re = fr4[k];
+                    let im = fi4[k];
+                    pr_acc[k] += p * re;
+                    pi_acc[k] += p * im;
+                    cr_acc[k] += c * re;
+                    ci_acc[k] += c * im;
+                }
+            }
+
+            let mut p_re = (pr_acc[0] + pr_acc[1]) + (pr_acc[2] + pr_acc[3]);
+            let mut p_im = (pi_acc[0] + pi_acc[1]) + (pi_acc[2] + pi_acc[3]);
+            let mut c_re = (cr_acc[0] + cr_acc[1]) + (cr_acc[2] + cr_acc[3]);
+            let mut c_im = (ci_acc[0] + ci_acc[1]) + (ci_acc[2] + ci_acc[3]);
+
+            for (((&re, &im), &p), &c) in chunks_fr
+                .remainder()
+                .iter()
+                .zip(chunks_fi.remainder())
+                .zip(chunks_pr.remainder())
+                .zip(chunks_cr.remainder())
+            {
+                p_re += p * re;
+                p_im += p * im;
+                c_re += c * re;
+                c_im += c * im;
+            }
+
+            let f0_re = ws.f_re[0];
+            let f0_im = ws.f_im[0];
+            let pred_w0 = self.pred_0[n];
+            let a0_w = self.a0[n];
+            let pred_sum = Complex64::new(f0_re * pred_w0 + p_re, f0_im * pred_w0 + p_im);
+            let y_p = y0 + pred_sum * self.dt_alpha_g1;
+            let f_pred = ode(t_next, y_p);
+            let corr_sum = Complex64::new(
+                f0_re * a0_w + c_re + f_pred.re,
+                f0_im * a0_w + c_im + f_pred.im,
+            );
+            let y_next = y0 + corr_sum * self.dt_alpha_g2;
+            let f_next = ode(t_next, y_next);
+            ws.y[n + 1] = y_next;
+            ws.f_re[n + 1] = f_next.re;
+            ws.f_im[n + 1] = f_next.im;
+        }
+    }
+}
+
 /// Fractional Adams-Bashforth-Moulton predictor-corrector scheme for Caputo fractional
 /// differential equations $D^\alpha y(t) = f(t, y(t))$, $\alpha \in (0, 1]$,
 /// matching `QuantLib::FractionalAdams<T>`.
@@ -510,55 +726,7 @@ impl<T: OdeScalar> FractionalAdams<T> {
     where
         F: Fn(Real, T) -> T,
     {
-        ql_require!(t_max > 0.0, "t_max ({t_max}) must be positive");
-        ql_require!(steps > 0, "at least one step required");
-
-        let dt = t_max / (steps as Real);
-        let dt_alpha = dt.powf(self.alpha);
-        let gamma1 = libm::tgamma(self.alpha + 1.0);
-        let gamma2 = libm::tgamma(self.alpha + 2.0);
-
-        let mut alpha_powers = vec![0.0; steps + 2];
-        let mut alpha_plus_one_powers = vec![0.0; steps + 2];
-        for k in 0..=(steps + 1) {
-            alpha_powers[k] = (k as Real).powf(self.alpha);
-            alpha_plus_one_powers[k] = alpha_powers[k] * (k as Real);
-        }
-
-        let mut predictor_weights = vec![0.0; steps];
-        let mut corrector_weights = vec![0.0; steps];
-        for k in 0..steps {
-            predictor_weights[k] = alpha_powers[k + 1] - alpha_powers[k];
-            corrector_weights[k] = alpha_plus_one_powers[k + 2] + alpha_plus_one_powers[k]
-                - 2.0 * alpha_plus_one_powers[k + 1];
-        }
-
-        let mut y = vec![T::zero(); steps + 1];
-        let mut f = vec![T::zero(); steps + 1];
-        y[0] = y0;
-        f[0] = ode(0.0, y0);
-
-        for n in 0..steps {
-            let t_next = ((n + 1) as Real) * dt;
-            let a0 = alpha_plus_one_powers[n] - ((n as Real) - self.alpha) * alpha_powers[n + 1];
-
-            let mut predictor_sum = f[0].scale(predictor_weights[n]);
-            let mut corrector_sum = f[0].scale(a0);
-
-            let weights = predictor_weights[..n].iter().zip(&corrector_weights[..n]);
-            for (&f_j, (&predictor, &corrector)) in f[1..=n].iter().zip(weights.rev()) {
-                predictor_sum = predictor_sum.add(f_j.scale(predictor));
-                corrector_sum = corrector_sum.add(f_j.scale(corrector));
-            }
-
-            let y_p = y0.add(predictor_sum.scale(dt_alpha / gamma1));
-            corrector_sum = corrector_sum.add(ode(t_next, y_p));
-
-            y[n + 1] = y0.add(corrector_sum.scale(dt_alpha / gamma2));
-            f[n + 1] = ode(t_next, y[n + 1]);
-        }
-
-        Ok(y)
+        Ok(FractionalAdamsPlan::new(self.alpha, t_max, steps)?.solve(ode, y0))
     }
 }
 

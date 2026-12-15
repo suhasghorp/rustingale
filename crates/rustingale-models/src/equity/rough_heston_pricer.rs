@@ -8,7 +8,8 @@ use num_complex::Complex64;
 use rustingale_core::constants::M_PI;
 use rustingale_core::{OptionType, Quote, Real, Result, Size, Time, ql_require};
 use rustingale_math::ode::{
-    FractionalAdams, FractionalKernelApproximation, RiemannLiouvilleWeights,
+    FractionalAdamsComplexWorkspace, FractionalAdamsPlan, FractionalKernelApproximation,
+    RiemannLiouvilleWeights,
 };
 use rustingale_termstructures::{YieldTermStructure, black_formula};
 use rustingale_time::Date;
@@ -357,7 +358,8 @@ struct RiccatiSolver {
 #[derive(Debug)]
 enum Method {
     Adams {
-        scheme: FractionalAdams<Complex64>,
+        plan: FractionalAdamsPlan,
+        workspace: RefCell<FractionalAdamsComplexWorkspace>,
         weights: SolutionWeights,
     },
     Pade {
@@ -380,7 +382,8 @@ impl RiccatiSolver {
         let dt = maturity / time_steps as Real;
         let method = match approximation {
             RiccatiApproximation::AdamsPredictorCorrector => Method::Adams {
-                scheme: FractionalAdams::new(order)?,
+                plan: FractionalAdamsPlan::new(order, maturity, time_steps)?,
+                workspace: RefCell::new(FractionalAdamsComplexWorkspace::new(time_steps)),
                 weights: SolutionWeights::new(order, time_steps)?,
             },
             RiccatiApproximation::Pade => Method::Pade {
@@ -406,22 +409,25 @@ impl RiccatiSolver {
         self.maturity / self.time_steps as Real
     }
 
-    fn adams(&self, scheme: FractionalAdams<Complex64>, z: Complex64) -> Result<Vec<Complex64>> {
+    fn solve_adams(
+        &self,
+        plan: &FractionalAdamsPlan,
+        workspace: &RefCell<FractionalAdamsComplexWorkspace>,
+        z: Complex64,
+    ) {
         let riccati = self.dynamics.riccati_coefficients(z);
-        scheme.solve(
-            |_, h| riccati.value(h),
-            Complex64::new(0.0, 0.0),
-            self.maturity,
-            self.time_steps,
-        )
+        let mut ws = workspace.borrow_mut();
+        plan.solve_complex_into(|_, h| riccati.value(h), Complex64::new(0.0, 0.0), &mut ws);
     }
 
     /// `h(z, t)` at the maturity.
     fn solution(&self, z: Complex64) -> Result<Complex64> {
         match &self.method {
-            Method::Adams { scheme, .. } => {
-                let h = self.adams(*scheme, z)?;
-                Ok(h[self.time_steps])
+            Method::Adams {
+                plan, workspace, ..
+            } => {
+                self.solve_adams(plan, workspace, z);
+                Ok(workspace.borrow().y()[self.time_steps])
             }
             Method::Pade { .. } => {
                 let y = self.dynamics.sigma * self.maturity.powf(self.dynamics.order);
@@ -439,11 +445,24 @@ impl RiccatiSolver {
         let Dynamics {
             kappa, theta, v0, ..
         } = self.dynamics;
-        let h = match &self.method {
-            Method::Adams { scheme, weights } => (self.adams(*scheme, z)?, weights),
+        let (h, weights) = match &self.method {
+            Method::Adams {
+                plan,
+                workspace,
+                weights,
+            } => {
+                self.solve_adams(plan, workspace, z);
+                let ws = workspace.borrow();
+                let h = ws.y();
+                return Ok(kappa * theta * weights.unit.integrate(h, self.dt())?
+                    + v0 * weights.fractional.integrate(h, self.dt())?);
+            }
             Method::Pade { grid, weights } => {
                 let pade = PadeApproximant::new(&self.dynamics, z)?;
-                (grid.iter().map(|&y| pade.value(y)).collect(), weights)
+                (
+                    grid.iter().map(|&y| pade.value(y)).collect::<Vec<_>>(),
+                    weights,
+                )
             }
             // I^{1-a}h = I^{1-a} I^a F(h) = I¹ F(h)
             Method::Lifted(grid) => {
@@ -452,7 +471,6 @@ impl RiccatiSolver {
                 return Ok(v0 * s.f_integral + kappa * theta * s.psi_integral);
             }
         };
-        let (h, weights) = h;
         Ok(kappa * theta * weights.unit.integrate(&h, self.dt())?
             + v0 * weights.fractional.integrate(&h, self.dt())?)
     }

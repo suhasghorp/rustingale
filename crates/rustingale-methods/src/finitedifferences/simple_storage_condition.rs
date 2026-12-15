@@ -84,10 +84,10 @@ impl StepCondition for FdmSimpleStorageCondition {
         let columns: Vec<Vec<Real>> = (0..nx)
             .map(|i| (0..ny).map(|j| a[i + j * nx]).collect())
             .collect();
-        for iter in layout {
+        layout.try_for_each_point(|iter| {
             let values = &columns[iter.coordinates()[0]];
             let load = self.loads[iter.coordinates()[1]];
-            let price = self.calculator.inner_value(&iter, t)?;
+            let price = self.calculator.inner_value(iter, t)?;
             let low = load - (load - self.loads[0]).min(self.change_rate);
             let high = load + (self.loads[ny - 1] - load).min(self.change_rate);
             let traded = |to: Real| self.interpolate(values, to) - (to - load) * price;
@@ -104,7 +104,8 @@ impl StepCondition for FdmSimpleStorageCondition {
                 .take_while(|(to, _)| **to < high)
                 .map(|(to, value)| value - (to - load) * price)
                 .fold(best, Real::max);
-        }
+            Ok(())
+        })?;
         Ok(())
     }
 }

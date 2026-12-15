@@ -569,13 +569,96 @@ impl Fdm1dMesher for ExponentialJump1dMesher {
     }
 }
 
+const INLINE_DIMS: usize = 4;
+
+#[derive(Clone)]
+enum SmallCoords {
+    Inline {
+        buf: [Size; INLINE_DIMS],
+        len: usize,
+    },
+    Heap(Vec<Size>),
+}
+
+impl SmallCoords {
+    #[inline]
+    fn from_slice(slice: &[Size]) -> Self {
+        if slice.len() <= INLINE_DIMS {
+            let mut buf = [0; INLINE_DIMS];
+            buf[..slice.len()].copy_from_slice(slice);
+            Self::Inline {
+                buf,
+                len: slice.len(),
+            }
+        } else {
+            Self::Heap(slice.to_vec())
+        }
+    }
+
+    #[inline]
+    fn from_vec(v: Vec<Size>) -> Self {
+        if v.len() <= INLINE_DIMS {
+            Self::from_slice(&v)
+        } else {
+            Self::Heap(v)
+        }
+    }
+
+    #[inline]
+    fn zeros(len: usize) -> Self {
+        if len <= INLINE_DIMS {
+            Self::Inline {
+                buf: [0; INLINE_DIMS],
+                len,
+            }
+        } else {
+            Self::Heap(vec![0; len])
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[Size] {
+        match self {
+            Self::Inline { buf, len } => &buf[..*len],
+            Self::Heap(v) => v.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn as_mut_slice(&mut self) -> &mut [Size] {
+        match self {
+            Self::Inline { buf, len } => &mut buf[..*len],
+            Self::Heap(v) => v.as_mut_slice(),
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.as_slice().is_empty()
+    }
+}
+
+impl std::fmt::Debug for SmallCoords {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_slice().fmt(f)
+    }
+}
+
+impl PartialEq for SmallCoords {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for SmallCoords {}
+
 /// Multi-dimensional finite-difference grid iterator (`QuantLib::FdmLinearOpIterator`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FdmLinearOpIterator {
     index: Size,
     total: Size,
-    dim: Vec<Size>,
-    coordinates: Vec<Size>,
+    dim: SmallCoords,
+    coordinates: SmallCoords,
 }
 
 impl FdmLinearOpIterator {
@@ -586,12 +669,27 @@ impl FdmLinearOpIterator {
         } else {
             dim.iter().product()
         };
-        let coordinates = vec![0; dim.len()];
+        let coordinates = SmallCoords::zeros(dim.len());
         Self {
             index: 0,
             total,
-            dim,
+            dim: SmallCoords::from_vec(dim),
             coordinates,
+        }
+    }
+
+    /// Creates an iterator starting at linear index `0` without taking ownership of a `Vec`.
+    pub(crate) fn from_dim_slice(dim: &[Size]) -> Self {
+        let total = if dim.is_empty() {
+            0
+        } else {
+            dim.iter().product()
+        };
+        Self {
+            index: 0,
+            total,
+            dim: SmallCoords::from_slice(dim),
+            coordinates: SmallCoords::zeros(dim.len()),
         }
     }
 
@@ -601,6 +699,20 @@ impl FdmLinearOpIterator {
             0
         } else {
             dim.iter().product()
+        };
+        Self {
+            index,
+            total,
+            dim: SmallCoords::from_vec(dim),
+            coordinates: SmallCoords::from_vec(coordinates),
+        }
+    }
+
+    fn with_small_coords(dim: SmallCoords, coordinates: SmallCoords, index: Size) -> Self {
+        let total = if dim.is_empty() {
+            0
+        } else {
+            dim.as_slice().iter().product()
         };
         Self {
             index,
@@ -617,7 +729,7 @@ impl FdmLinearOpIterator {
 
     /// Grid coordinates across all dimensions.
     pub fn coordinates(&self) -> &[Size] {
-        &self.coordinates
+        self.coordinates.as_slice()
     }
 
     /// Advances the cursor in place to the next grid point, returning `false` when finished.
@@ -628,7 +740,12 @@ impl FdmLinearOpIterator {
         if self.index >= self.total || self.dim.is_empty() {
             return false;
         }
-        for (coord, &d) in self.coordinates.iter_mut().zip(self.dim.iter()) {
+        for (coord, &d) in self
+            .coordinates
+            .as_mut_slice()
+            .iter_mut()
+            .zip(self.dim.as_slice().iter())
+        {
             *coord += 1;
             if *coord == d {
                 *coord = 0;
@@ -699,7 +816,7 @@ impl FdmLinearOpLayout {
 
     /// Iterates over all points in the layout.
     pub fn iter(&self) -> FdmLinearOpIterator {
-        FdmLinearOpIterator::new(self.dim.clone())
+        FdmLinearOpIterator::from_dim_slice(&self.dim)
     }
 
     /// Visits every grid point in-place without cloning per-point coordinate vectors.
@@ -739,7 +856,7 @@ impl FdmLinearOpLayout {
 
     /// Neighbour index along direction `i` with signed step `offset` (reflected at boundaries).
     pub fn neighbourhood(&self, iterator: &FdmLinearOpIterator, i: Size, offset: Integer) -> Size {
-        let cur = iterator.coordinates[i];
+        let cur = iterator.coordinates.as_slice()[i];
         let my_index = iterator.index - cur * self.spacing[i];
         let mut coor_offset = cur as Integer + offset;
         if coor_offset < 0 {
@@ -759,8 +876,9 @@ impl FdmLinearOpLayout {
         i2: Size,
         offset2: Integer,
     ) -> Size {
-        let c1 = iterator.coordinates[i1];
-        let c2 = iterator.coordinates[i2];
+        let coords = iterator.coordinates.as_slice();
+        let c1 = coords[i1];
+        let c2 = coords[i2];
         let my_index = iterator.index - c1 * self.spacing[i1] - c2 * self.spacing[i2];
 
         let mut o1 = c1 as Integer + offset1;
@@ -788,15 +906,16 @@ impl FdmLinearOpLayout {
         offset: Integer,
     ) -> FdmLinearOpIterator {
         let mut coordinates = iterator.coordinates.clone();
-        let mut coor_offset = coordinates[i] as Integer + offset;
+        let coords_mut = coordinates.as_mut_slice();
+        let mut coor_offset = coords_mut[i] as Integer + offset;
         if coor_offset < 0 {
             coor_offset = -coor_offset;
         } else if coor_offset as Size >= self.dim[i] {
             coor_offset = 2 * (self.dim[i] as Integer - 1) - coor_offset;
         }
-        coordinates[i] = coor_offset as Size;
-        let idx = self.index(&coordinates);
-        FdmLinearOpIterator::with_coordinates(self.dim.clone(), coordinates, idx)
+        coords_mut[i] = coor_offset as Size;
+        let idx = self.index(coords_mut);
+        FdmLinearOpIterator::with_small_coords(SmallCoords::from_slice(&self.dim), coordinates, idx)
     }
 }
 
@@ -901,13 +1020,13 @@ impl FdmMesher for FdmMesherComposite {
         &self.layout
     }
     fn dplus(&self, iter: &FdmLinearOpIterator, direction: Size) -> Option<Real> {
-        self.meshers[direction].dplus(iter.coordinates[direction])
+        self.meshers[direction].dplus(iter.coordinates()[direction])
     }
     fn dminus(&self, iter: &FdmLinearOpIterator, direction: Size) -> Option<Real> {
-        self.meshers[direction].dminus(iter.coordinates[direction])
+        self.meshers[direction].dminus(iter.coordinates()[direction])
     }
     fn location(&self, iter: &FdmLinearOpIterator, direction: Size) -> Real {
-        self.meshers[direction].location(iter.coordinates[direction])
+        self.meshers[direction].location(iter.coordinates()[direction])
     }
     fn locations(&self, direction: Size) -> Array {
         let mut ret = Array::new(self.layout.size());

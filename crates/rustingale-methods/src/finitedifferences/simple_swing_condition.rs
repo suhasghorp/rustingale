@@ -77,16 +77,17 @@ impl StepCondition for FdmSimpleSwingCondition {
         let max_exercises = layout.dim()[self.swing_direction] - 1;
         let spacing = layout.spacing()[self.swing_direction];
         // in this order the value with one more exercise is still the old one
-        for iter in layout {
+        layout.try_for_each_point(|iter| {
             let used = iter.coordinates()[self.swing_direction];
             if used < max_exercises {
                 let i = iter.index();
-                let exercised = a[i + spacing] + self.calculator.inner_value(&iter, t)?;
+                let exercised = a[i + spacing] + self.calculator.inner_value(iter, t)?;
                 if a[i] < exercised || used + exercises_left <= self.min_exercises {
                     a[i] = exercised;
                 }
             }
-        }
+            Ok(())
+        })?;
         Ok(())
     }
 }

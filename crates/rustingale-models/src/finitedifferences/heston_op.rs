@@ -47,12 +47,12 @@ impl EquityPart {
         let half_v = 0.5 * &mesher.locations(1);
         let mut variance_values = half_v.clone();
         let last = mesher.layout().dim()[0] - 1;
-        for iter in mesher.layout() {
+        mesher.layout().for_each_point(|iter| {
             let c = iter.coordinates()[0];
             if c == 0 || c == last {
                 variance_values[iter.index()] = 0.0;
             }
-        }
+        });
         let n = mesher.layout().size();
         Ok(Self {
             variance_values,
@@ -78,16 +78,17 @@ impl EquityPart {
         let n = vars.len();
         if let Some(lev) = &self.leverage_fct {
             let time = lev.max_time().min(Real::midpoint(t1, t2));
-            for iter in self.mesher.layout() {
+            self.mesher.layout().try_for_each_point(|iter| {
                 let nx = iter.coordinates()[0];
                 if iter.coordinates()[1] == 0 {
-                    let x = self.mesher.location(&iter, 0).exp();
+                    let x = self.mesher.location(iter, 0).exp();
                     let spot = x.max(lev.min_strike()).min(lev.max_strike());
                     self.l[nx] = lev.local_vol_time(time, spot, true)?.max(0.01);
                 } else {
                     self.l[iter.index()] = self.l[nx];
                 }
-            }
+                Ok(())
+            })?;
             let l = self.l.as_slice();
             for i in 0..n {
                 let l_sq = l[i] * l[i];

@@ -158,7 +158,7 @@ pub fn indices_on_boundary(
     );
     let dim_dir = layout.dim()[direction];
     let mut indices = Vec::new();
-    for iter in layout {
+    layout.for_each_point(|iter| {
         let co = iter.coordinates()[direction];
         let hit = match side {
             FdmBoundarySide::Lower => co == 0,
@@ -168,7 +168,7 @@ pub fn indices_on_boundary(
         if hit {
             indices.push(iter.index());
         }
-    }
+    });
     Ok(indices)
 }
 
@@ -612,13 +612,14 @@ impl StepCondition for FdmBermudanStepCondition {
             self.mesher.layout().size() == a.len(),
             "inconsistent array dimensions"
         );
-        for iter in self.mesher.layout() {
+        self.mesher.layout().try_for_each_point(|iter| {
             let idx = iter.index();
-            let inner = self.calculator.inner_value(&iter, t)?;
+            let inner = self.calculator.inner_value(iter, t)?;
             if inner > a[idx] {
                 a[idx] = inner;
             }
-        }
+            Ok(())
+        })?;
         Ok(())
     }
 }

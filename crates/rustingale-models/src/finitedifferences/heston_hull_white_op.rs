@@ -43,12 +43,12 @@ impl EquityPart {
         let half_v = 0.5 * &mesher.locations(1);
         let mut variance_values = half_v.clone();
         let last = mesher.layout().dim()[0] - 1;
-        for iter in mesher.layout() {
+        mesher.layout().for_each_point(|iter| {
             let c = iter.coordinates()[0];
             if c == 0 || c == last {
                 variance_values[iter.index()] = 0.0;
             }
-        }
+        });
         let n = mesher.layout().size();
         Ok(Self {
             rates: mesher.locations(2),

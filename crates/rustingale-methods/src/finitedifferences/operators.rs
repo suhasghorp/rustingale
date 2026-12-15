@@ -542,11 +542,11 @@ pub fn first_derivative_op(
 ) -> Result<TripleBandLinearOp> {
     let mut op = TripleBandLinearOp::new(direction, mesher.clone())?;
     let dim_dir = mesher.layout().dim()[direction];
-    for iter in mesher.layout() {
+    mesher.layout().try_for_each_point(|iter| {
         let i = iter.index();
         let co = iter.coordinates()[direction];
-        let hm = mesher.dminus(&iter, direction);
-        let hp = mesher.dplus(&iter, direction);
+        let hm = mesher.dminus(iter, direction);
+        let hp = mesher.dplus(iter, direction);
         if co == 0 {
             let hp_val = hp.ok_or_else(|| QlError::InvalidArgument("missing dplus".to_string()))?;
             op.lower[i] = 0.0;
@@ -569,7 +569,8 @@ pub fn first_derivative_op(
             op.diag[i] = (hp_val - hm_val) / zeta0;
             op.upper[i] = hm_val / zetap1;
         }
-    }
+        Ok(())
+    })?;
     Ok(op)
 }
 
@@ -580,7 +581,7 @@ pub fn second_derivative_op(
 ) -> Result<TripleBandLinearOp> {
     let mut op = TripleBandLinearOp::new(direction, mesher.clone())?;
     let dim_dir = mesher.layout().dim()[direction];
-    for iter in mesher.layout() {
+    mesher.layout().try_for_each_point(|iter| {
         let i = iter.index();
         let co = iter.coordinates()[direction];
         if co == 0 || co == dim_dir - 1 {
@@ -589,10 +590,10 @@ pub fn second_derivative_op(
             op.upper[i] = 0.0;
         } else {
             let hm = mesher
-                .dminus(&iter, direction)
+                .dminus(iter, direction)
                 .ok_or_else(|| QlError::InvalidArgument("missing dminus".to_string()))?;
             let hp = mesher
-                .dplus(&iter, direction)
+                .dplus(iter, direction)
                 .ok_or_else(|| QlError::InvalidArgument("missing dplus".to_string()))?;
             let zetam1 = hm * (hm + hp);
             let zeta0 = hm * hp;
@@ -601,7 +602,8 @@ pub fn second_derivative_op(
             op.diag[i] = -2.0 / zeta0;
             op.upper[i] = 2.0 / zetap1;
         }
-    }
+        Ok(())
+    })?;
     Ok(op)
 }
 
@@ -658,17 +660,17 @@ impl NinePointLinearOp {
         let mut i02 = vec![0; n];
         let mut i12 = vec![0; n];
         let mut i22 = vec![0; n];
-        for iter in layout {
+        layout.for_each_point(|iter| {
             let i = iter.index();
-            i10[i] = layout.neighbourhood(&iter, d1, -1);
-            i01[i] = layout.neighbourhood(&iter, d0, -1);
-            i21[i] = layout.neighbourhood(&iter, d0, 1);
-            i12[i] = layout.neighbourhood(&iter, d1, 1);
-            i00[i] = layout.neighbourhood_2d(&iter, d0, -1, d1, -1);
-            i20[i] = layout.neighbourhood_2d(&iter, d0, 1, d1, -1);
-            i02[i] = layout.neighbourhood_2d(&iter, d0, -1, d1, 1);
-            i22[i] = layout.neighbourhood_2d(&iter, d0, 1, d1, 1);
-        }
+            i10[i] = layout.neighbourhood(iter, d1, -1);
+            i01[i] = layout.neighbourhood(iter, d0, -1);
+            i21[i] = layout.neighbourhood(iter, d0, 1);
+            i12[i] = layout.neighbourhood(iter, d1, 1);
+            i00[i] = layout.neighbourhood_2d(iter, d0, -1, d1, -1);
+            i20[i] = layout.neighbourhood_2d(iter, d0, 1, d1, -1);
+            i02[i] = layout.neighbourhood_2d(iter, d0, -1, d1, 1);
+            i22[i] = layout.neighbourhood_2d(iter, d0, 1, d1, 1);
+        });
         Ok(Self {
             d0,
             d1,
@@ -985,9 +987,9 @@ pub fn second_order_mixed_derivative_op(
     let mut op = NinePointLinearOp::new(d0, d1, mesher.clone())?;
     let dim0 = mesher.layout().dim()[d0];
     let dim1 = mesher.layout().dim()[d1];
-    for iter in mesher.layout() {
-        set_mixed_point(&mut op, mesher.as_ref(), &iter, d0, d1, dim0, dim1);
-    }
+    mesher.layout().for_each_point(|iter| {
+        set_mixed_point(&mut op, mesher.as_ref(), iter, d0, d1, dim0, dim1);
+    });
     Ok(op)
 }
 
