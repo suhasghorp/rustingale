@@ -4,7 +4,7 @@
 
 use crate::array::Array;
 use crate::functions::gamma::GammaFunction;
-use crate::functions::modified_bessel::modified_bessel_function_i_exponentially_weighted;
+use crate::functions::modified_bessel::ExponentiallyWeightedBesselI;
 use crate::integrals::{GaussLobattoIntegral, Integrator};
 use crate::interpolations::interpolation::{
     Interpolation, Interpolator, impl_interpolation1d_boilerplate,
@@ -287,6 +287,77 @@ impl D0Interpolator {
     }
 }
 
+#[derive(Debug, Clone)]
+struct DensityCache {
+    one_minus_beta: Real,
+    inv_alpha_omb: Real,
+    inv_alpha_expiry: Real,
+    inv_expiry: Real,
+    inv_two_expiry: Real,
+    inv_one_minus_rho: Real,
+    inv_nu: Real,
+    nu_sq: Real,
+    two_rho_nu: Real,
+    rho_nu: Real,
+    inv_sqrt_omr: Real,
+    atan_rho: Real,
+    h_coeff: Real,
+    kappa1_const: Real,
+    kappa1_f_scale: Real,
+    bessel: ExponentiallyWeightedBesselI,
+    // `forward`-dependent fields updated whenever `NoArbSabrModel::forward` changes.
+    z_big_f: Real,
+    inv_z_big_f: Real,
+    z_big_f_div_t: Real,
+    kappa1_t: Real,
+    prefactor: Real,
+}
+
+impl DensityCache {
+    fn new(expiry_time: Time, forward: Real, alpha: Real, beta: Real, nu: Real, rho: Real) -> Self {
+        let one_minus_beta = 1.0 - beta;
+        let inv_alpha_omb = 1.0 / (alpha * one_minus_beta);
+        let inv_expiry = 1.0 / expiry_time;
+        let inv_sqrt_omr = 1.0 / (1.0 - rho * rho).sqrt();
+        let mut cache = Self {
+            one_minus_beta,
+            inv_alpha_omb,
+            inv_alpha_expiry: 1.0 / (alpha * expiry_time),
+            inv_expiry,
+            inv_two_expiry: 0.5 / expiry_time,
+            inv_one_minus_rho: 1.0 / (1.0 - rho),
+            inv_nu: 1.0 / nu,
+            nu_sq: nu * nu,
+            two_rho_nu: 2.0 * rho * nu,
+            rho_nu: rho * nu,
+            inv_sqrt_omr,
+            atan_rho: (rho * inv_sqrt_omr).atan(),
+            h_coeff: 0.5 * beta * rho / one_minus_beta,
+            kappa1_const: 0.125 * nu * nu * (2.0 - 3.0 * rho * rho),
+            kappa1_f_scale: 0.25 * rho * nu * alpha * beta,
+            bessel: ExponentiallyWeightedBesselI::new(0.5 / one_minus_beta),
+            z_big_f: 0.0,
+            inv_z_big_f: 0.0,
+            z_big_f_div_t: 0.0,
+            kappa1_t: 0.0,
+            prefactor: 0.0,
+        };
+        cache.update_forward(forward, expiry_time);
+        cache
+    }
+
+    #[inline]
+    fn update_forward(&mut self, forward: Real, expiry_time: Time) {
+        let big_f_omb = forward.powf(self.one_minus_beta);
+        let z_big_f = big_f_omb * self.inv_alpha_omb;
+        self.z_big_f = z_big_f;
+        self.inv_z_big_f = 1.0 / z_big_f;
+        self.z_big_f_div_t = z_big_f * self.inv_expiry;
+        self.kappa1_t = (self.kappa1_const - self.kappa1_f_scale / big_f_omb) * expiry_time;
+        self.prefactor = forward.sqrt() * self.inv_alpha_expiry;
+    }
+}
+
 /// Doust's No-Arbitrage SABR model (`QuantLib::NoArbSabrModel`).
 #[derive(Debug, Clone)]
 pub struct NoArbSabrModel {
@@ -303,6 +374,7 @@ pub struct NoArbSabrModel {
     numerical_integral_over_p: Real,
     numerical_forward: Real,
     integrator: GaussLobattoIntegral,
+    cache: DensityCache,
 }
 
 impl NoArbSabrModel {
@@ -355,6 +427,7 @@ impl NoArbSabrModel {
             numerical_integral_over_p: 1.0,
             numerical_forward: forward,
             integrator,
+            cache: DensityCache::new(expiry_time, forward, alpha, beta, nu, rho),
         };
 
         while model.p(model.fmax)
@@ -400,61 +473,37 @@ impl NoArbSabrModel {
 
     /// Model density $p(f)$ (unnormalized).
     fn p(&self, f: Real) -> Real {
-        Self::p_with_forward(
-            f,
-            self.forward,
-            self.expiry_time,
-            self.alpha,
-            self.beta,
-            self.nu,
-            self.rho,
-        )
-    }
-
-    fn p_with_forward(
-        f: Real,
-        forward: Real,
-        expiry_time: Time,
-        alpha: Real,
-        beta: Real,
-        nu: Real,
-        rho: Real,
-    ) -> Real {
-        if f < bounds::DENSITY_LOWER_BOUND || forward < bounds::DENSITY_LOWER_BOUND {
+        if f < bounds::DENSITY_LOWER_BOUND || self.forward < bounds::DENSITY_LOWER_BOUND {
             return 0.0;
         }
-        let f_omb = f.powf(1.0 - beta);
-        let big_f_omb = forward.powf(1.0 - beta);
-        let zf = f_omb / (alpha * (1.0 - beta));
-        let z_big_f = big_f_omb / (alpha * (1.0 - beta));
-        let z = z_big_f - zf;
+        let c = &self.cache;
+        let f_omb = f.powf(c.one_minus_beta);
+        let sqrt_f = f.sqrt();
+        let f_pow_beta = f / f_omb;
+        let zf = f_omb * c.inv_alpha_omb;
+        let z = c.z_big_f - zf;
 
-        let jmzf = (1.0 + 2.0 * rho * nu * zf + nu * nu * zf * zf).sqrt();
-        let jz = (1.0 - 2.0 * rho * nu * z + nu * nu * z * z).sqrt();
+        let jmzf_sq = 1.0 + c.two_rho_nu * zf + c.nu_sq * zf * zf;
+        let jz = (1.0 - c.two_rho_nu * z + c.nu_sq * z * z).sqrt();
 
-        let xz = ((jz - rho + nu * z) / (1.0 - rho)).ln() / nu;
-        let bp_b = beta / big_f_omb;
-        let kappa1 = 0.125 * nu * nu * (2.0 - 3.0 * rho * rho) - 0.25 * rho * nu * alpha * bp_b;
-        let gamma = 1.0 / (2.0 * (1.0 - beta));
-        let sqrt_omr = (1.0 - rho * rho).sqrt();
-        let h = 0.5 * beta * rho / ((1.0 - beta) * jmzf * jmzf)
-            * (nu * zf * (zf * jz / z_big_f).ln()
-                + (1.0 + rho * nu * zf) / sqrt_omr
-                    * (((nu * z - rho) / sqrt_omr).atan() + (rho / sqrt_omr).atan()));
+        let xz = ((jz - self.rho + self.nu * z) * c.inv_one_minus_rho).ln() * c.inv_nu;
+        let h = c.h_coeff / jmzf_sq
+            * (self.nu * zf * (zf * jz * c.inv_z_big_f).ln()
+                + (1.0 + c.rho_nu * zf)
+                    * c.inv_sqrt_omr
+                    * (((self.nu * z - self.rho) * c.inv_sqrt_omr).atan() + c.atan_rho));
 
-        let bessel =
-            modified_bessel_function_i_exponentially_weighted(gamma, z_big_f * zf / expiry_time)
-                .unwrap_or(0.0);
+        let bessel = c.bessel.eval(c.z_big_f_div_t * zf).unwrap_or(0.0);
+        let jz_inv_15 = 1.0 / (jz * jz.sqrt());
 
-        jz.powf(-1.5) / (alpha * f.powf(beta) * expiry_time)
-            * zf.powf(1.0 - gamma)
-            * z_big_f.powf(gamma)
-            * (-(xz * xz) / (2.0 * expiry_time) + (h + kappa1 * expiry_time)).exp()
+        (jz_inv_15 * c.prefactor * (zf / (sqrt_f * f_pow_beta)))
+            * (-(xz * xz) * c.inv_two_expiry + h + c.kappa1_t).exp()
             * bessel
     }
 
     fn forward_error_mut(&mut self, forward_sqrt: Real) -> Real {
         self.forward = forward_sqrt * forward_sqrt + bounds::STRIKE_MIN;
+        self.cache.update_forward(self.forward, self.expiry_time);
         self.numerical_integral_over_p = self
             .integrator
             .integrate(&|f| self.p(f), self.fmin, self.fmax)

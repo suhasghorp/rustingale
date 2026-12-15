@@ -164,6 +164,86 @@ fn modified_bessel_i_impl<T: ModifiedBesselArg, W: Weight<T>>(nu: Real, x: T) ->
     }
 }
 
+/// Precomputed evaluator for real-valued exponentially weighted modified Bessel functions
+/// $e^{-x} I_\nu(x)$ (`x >= 0`) at a fixed order $\nu$.
+#[derive(Debug, Clone)]
+pub struct ExponentiallyWeightedBesselI {
+    nu: Real,
+    inv_gamma_1_plus_nu: Real,
+    asymp_coeffs: [Real; 29],
+}
+
+impl ExponentiallyWeightedBesselI {
+    /// Precomputes constants depending only on order `nu`.
+    pub fn new(nu: Real) -> Self {
+        let inv_gamma_1_plus_nu = 1.0 / GammaFunction.value(1.0 + nu);
+        let four_nu_sq = 4.0 * nu * nu;
+        let mut asymp_coeffs = [0.0; 29];
+        for (idx, dst) in asymp_coeffs.iter_mut().enumerate() {
+            let k = idx + 1;
+            let odd = 2.0 * (k as Real) - 1.0;
+            *dst = -(four_nu_sq - odd * odd) / (8.0 * (k as Real));
+        }
+        Self {
+            nu,
+            inv_gamma_1_plus_nu,
+            asymp_coeffs,
+        }
+    }
+
+    /// Evaluates $e^{-x} I_\nu(x)$ for `x >= 0`.
+    #[inline]
+    pub fn eval(&self, x: Real) -> Result<Real> {
+        let half_x_pow_nu = if x < 13.0 {
+            (0.5 * x).powf(self.nu)
+        } else {
+            0.0
+        };
+        self.eval_with_half_x_pow(x, half_x_pow_nu)
+    }
+
+    /// Evaluates $e^{-x} I_\nu(x)$ for `x >= 0` using a caller-supplied `(x / 2)^nu`
+    /// (only read when `x < 13.0`).
+    #[inline]
+    pub fn eval_with_half_x_pow(&self, x: Real, half_x_pow_nu: Real) -> Result<Real> {
+        ql_require!(
+            x >= 0.0,
+            "negative argument requires complex version of modifiedBesselFunction"
+        );
+        if x < 13.0 {
+            let alpha = half_x_pow_nu * self.inv_gamma_1_plus_nu;
+            let y = 0.25 * x * x;
+            let mut k: Size = 1;
+            let mut sum = alpha;
+            let mut b_k = alpha;
+
+            loop {
+                let kf = k as Real;
+                b_k *= y / (kf * (kf + self.nu));
+                if b_k.abs() > sum.abs() * QL_EPSILON {
+                    sum += b_k;
+                    k += 1;
+                    if k >= 1000 {
+                        return Err(QlError::NotConverged("max iterations exceeded".to_string()));
+                    }
+                } else {
+                    break;
+                }
+            }
+            Ok(sum * (-x).exp())
+        } else {
+            let inv_x = 1.0 / x;
+            let mut term = 1.0;
+            let mut s1 = 1.0;
+            for &c in &self.asymp_coeffs {
+                term *= c * inv_x;
+                s1 += term;
+            }
+            Ok(s1 / (2.0 * M_PI * x).sqrt())
+        }
+    }
+}
+
 /// $K_n(x)$ for integer $n \ge 0$, Abramowitz & Stegun 9.6.11.
 fn modified_bessel_k_integer_impl<T: ModifiedBesselArg, W: Weight<T>>(n: Size, x: T) -> Result<T> {
     let half = x.scale_real(0.5);

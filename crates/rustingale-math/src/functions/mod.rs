@@ -35,7 +35,7 @@ pub use incomplete_gamma::{
 };
 pub use kernel_functions::{GaussianKernel, KernelFunction};
 pub use modified_bessel::{
-    ModifiedBesselArg, modified_bessel_function_i,
+    ExponentiallyWeightedBesselI, ModifiedBesselArg, modified_bessel_function_i,
     modified_bessel_function_i_exponentially_weighted, modified_bessel_function_k,
     modified_bessel_function_k_exponentially_weighted,
 };
