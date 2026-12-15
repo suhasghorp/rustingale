@@ -38,35 +38,45 @@ fn check_inputs(
 struct LmmDriftCore {
     numeraire: Size,
     alive: Size,
+    factors: Size,
     one_over_taus: Vec<Real>,
-    pseudo: Matrix,
+    /// Row-major `n x factors` pseudo-root for contiguous per-rate factor scans.
+    pseudo_row_major: Vec<Real>,
     covariance: Matrix,
     downs: Vec<Size>,
     ups: Vec<Size>,
     tmp: Vec<Real>,
-    /// `e[(r, i)]`: factor-`r` partial sums.
-    e: Matrix,
+    /// Factor-`r` running partial sums of length `factors`.
+    e_buf: Vec<Real>,
 }
 
 impl LmmDriftCore {
     fn new(pseudo: &Matrix, taus: &[Time], numeraire: Size, alive: Size) -> Self {
         let n = taus.len();
+        let factors = pseudo.columns();
         let mut downs = vec![0; n];
         let mut ups = vec![0; n];
         for i in alive..n {
             downs[i] = (i + 1).min(numeraire);
             ups[i] = (i + 1).max(numeraire);
         }
+        let mut pseudo_row_major = Vec::with_capacity(n * factors);
+        for i in 0..n {
+            for r in 0..factors {
+                pseudo_row_major.push(pseudo[(i, r)]);
+            }
+        }
         Self {
             numeraire,
             alive,
+            factors,
             one_over_taus: taus.iter().map(|t| 1.0 / t).collect(),
+            pseudo_row_major,
             covariance: pseudo * &pseudo.transpose(),
-            pseudo: pseudo.clone(),
             downs,
             ups,
             tmp: vec![0.0; n],
-            e: Matrix::zeros(pseudo.columns(), n),
+            e_buf: vec![0.0; factors],
         }
     }
 
@@ -75,7 +85,7 @@ impl LmmDriftCore {
     }
 
     fn is_full_factor(&self) -> bool {
-        self.pseudo.columns() == self.n()
+        self.factors == self.n()
     }
 
     /// Drifts given `tmp[i]` already filled for `i >= alive`.
@@ -99,32 +109,38 @@ impl LmmDriftCore {
 
     fn compute_reduced(&mut self, drifts: &mut [Real]) {
         let n = self.n();
-        let factors = self.pseudo.columns();
+        let factors = self.factors;
         let numeraire = self.numeraire;
-        for r in 0..factors {
-            self.e[(r, numeraire.saturating_sub(1))] = 0.0;
-        }
         if numeraire > 0 {
             drifts[numeraire - 1] = 0.0;
         }
-        // i from numeraire-2 down to alive
-        if numeraire >= 2 {
+        // Backward pass: i from numeraire - 2 down to alive
+        if numeraire >= 2 && self.alive <= numeraire - 2 {
+            self.e_buf.fill(0.0);
             for i in (self.alive..=numeraire - 2).rev() {
-                drifts[i] = 0.0;
-                for r in 0..factors {
-                    let v = self.e[(r, i + 1)] + self.tmp[i + 1] * self.pseudo[(i + 1, r)];
-                    self.e[(r, i)] = v;
-                    drifts[i] -= v * self.pseudo[(i, r)];
+                let tmp_next = self.tmp[i + 1];
+                let row_next = &self.pseudo_row_major[(i + 1) * factors..(i + 2) * factors];
+                let row_i = &self.pseudo_row_major[i * factors..(i + 1) * factors];
+                let mut d = 0.0;
+                for ((e_r, &p_next), &p_i) in self.e_buf.iter_mut().zip(row_next).zip(row_i) {
+                    *e_r += tmp_next * p_next;
+                    d -= *e_r * p_i;
                 }
+                drifts[i] = d;
             }
         }
-        for i in numeraire..n {
-            drifts[i] = 0.0;
-            for r in 0..factors {
-                let prev = if i == 0 { 0.0 } else { self.e[(r, i - 1)] };
-                let v = prev + self.tmp[i] * self.pseudo[(i, r)];
-                self.e[(r, i)] = v;
-                drifts[i] += v * self.pseudo[(i, r)];
+        // Forward pass: i from numeraire up to n - 1
+        if numeraire < n {
+            self.e_buf.fill(0.0);
+            for i in numeraire..n {
+                let tmp_i = self.tmp[i];
+                let row_i = &self.pseudo_row_major[i * factors..(i + 1) * factors];
+                let mut d = 0.0;
+                for (e_r, &p_i) in self.e_buf.iter_mut().zip(row_i) {
+                    *e_r += tmp_i * p_i;
+                    d += *e_r * p_i;
+                }
+                drifts[i] = d;
             }
         }
     }

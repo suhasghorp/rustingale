@@ -96,6 +96,12 @@ impl Array {
         self.inner
     }
 
+    /// Consumes the array and returns its underlying `Vec<Real>` without copying.
+    #[inline]
+    pub fn into_vec(self) -> Vec<Real> {
+        self.inner.data.into()
+    }
+
     /// Returns the number of elements.
     #[inline]
     pub fn len(&self) -> Size {

@@ -2,13 +2,134 @@
 //! (`ql/methods/montecarlo/nodedata.hpp`, `genericlsregression.*` and
 //! `parametricexercise.*`).
 
+use std::ops::{Deref, DerefMut};
+
 use rustingale_core::{Real, Result, Size, ql_require};
 use rustingale_math::matrix_utilities::Svd;
 use rustingale_math::optimization::{
     CostFunction, EndCriteria, NoConstraint, OptimizationMethod, Problem,
 };
-use rustingale_math::statistics::SequenceStatistics;
+use rustingale_math::statistics::SequenceStatisticsInc;
 use rustingale_math::{Array, Matrix};
+
+const INLINE_NODE_VALUES: usize = 10;
+
+/// Inline-optimized storage for [`NodeData::values`]: stores up to 10 `Real`s inline
+/// without heap allocation, spilling to `Vec<Real>` for larger basis sizes.
+#[derive(Debug, Clone)]
+pub enum NodeValues {
+    /// Inline storage for up to 10 values (zero heap allocation).
+    Inline {
+        /// Fixed-size inline buffer.
+        buf: [Real; INLINE_NODE_VALUES],
+        /// Number of active elements (`0..=10`).
+        len: u8,
+    },
+    /// Heap-allocated fallback for more than 10 values.
+    Heap(Vec<Real>),
+}
+
+impl NodeValues {
+    /// Replaces the contents with `src`, keeping inline storage whenever
+    /// `src.len() <= 10`.
+    pub fn copy_from_slice_or_assign(&mut self, src: &[Real]) {
+        if src.len() <= INLINE_NODE_VALUES {
+            let mut buf = [0.0; INLINE_NODE_VALUES];
+            buf[..src.len()].copy_from_slice(src);
+            *self = Self::Inline {
+                buf,
+                len: src.len() as u8,
+            };
+        } else if let Self::Heap(vec) = self {
+            vec.clear();
+            vec.extend_from_slice(src);
+        } else {
+            *self = Self::Heap(src.to_vec());
+        }
+    }
+}
+
+impl Default for NodeValues {
+    fn default() -> Self {
+        Self::Inline {
+            buf: [0.0; INLINE_NODE_VALUES],
+            len: 0,
+        }
+    }
+}
+
+impl PartialEq for NodeValues {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_ref() == other.as_ref()
+    }
+}
+
+impl Deref for NodeValues {
+    type Target = [Real];
+
+    #[inline]
+    fn deref(&self) -> &[Real] {
+        match self {
+            Self::Inline { buf, len } => &buf[..usize::from(*len)],
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+}
+
+impl DerefMut for NodeValues {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [Real] {
+        match self {
+            Self::Inline { buf, len } => &mut buf[..usize::from(*len)],
+            Self::Heap(vec) => vec.as_mut_slice(),
+        }
+    }
+}
+
+impl AsRef<[Real]> for NodeValues {
+    #[inline]
+    fn as_ref(&self) -> &[Real] {
+        self
+    }
+}
+
+impl From<Vec<Real>> for NodeValues {
+    fn from(vec: Vec<Real>) -> Self {
+        if vec.len() <= INLINE_NODE_VALUES {
+            Self::from(vec.as_slice())
+        } else {
+            Self::Heap(vec)
+        }
+    }
+}
+
+impl From<&[Real]> for NodeValues {
+    fn from(slice: &[Real]) -> Self {
+        let mut out = Self::default();
+        out.copy_from_slice_or_assign(slice);
+        out
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for NodeValues {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        self.as_ref().serialize(serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for NodeValues {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let vec = Vec::<Real>::deserialize(deserializer)?;
+        Ok(Self::from(vec))
+    }
+}
 
 /// What a simulated path looked like at one exercise opportunity (`QuantLib::NodeData`).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -19,7 +140,7 @@ pub struct NodeData {
     /// Cash flows received from here up to the next exercise opportunity.
     pub cumulated_cash_flows: Real,
     /// Explanatory variables (basis-function values or exercise variables).
-    pub values: Vec<Real>,
+    pub values: NodeValues,
     /// Value of the control variate.
     pub control_value: Real,
     /// Whether the path was still alive here.
@@ -73,7 +194,7 @@ pub fn generic_longstaff_schwartz_regression(
             .find(|d| d.is_valid)
             .map_or(0, |d| d.values.len());
         ql_require!(n > 0, "no explanatory variables at exercise step {i}");
-        let mut stats = SequenceStatistics::new(n + 1);
+        let mut stats = SequenceStatisticsInc::new(n + 1);
         let mut temp = vec![0.0; n + 1];
         for d in exercise_data.iter().filter(|d| d.is_valid) {
             ql_require!(

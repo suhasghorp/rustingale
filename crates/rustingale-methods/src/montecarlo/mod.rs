@@ -7,7 +7,7 @@ pub mod path;
 pub mod path_generator;
 
 pub use early_exercise::{
-    NodeData, ParametricExercise, generic_early_exercise_optimization,
+    NodeData, NodeValues, ParametricExercise, generic_early_exercise_optimization,
     generic_longstaff_schwartz_regression,
 };
 pub use lsm::{LongstaffSchwartzPathPricer, LsmBasisSystem, PolynomialType};

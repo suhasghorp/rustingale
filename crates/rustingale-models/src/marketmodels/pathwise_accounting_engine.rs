@@ -632,7 +632,9 @@ impl PathwiseVegasAccountingEngine {
 #[derive(Debug)]
 struct ElementaryJacobians {
     computers: Vec<RatePseudoRootJacobianAllElements>,
-    jacobians: Vec<Vec<Matrix>>,
+    /// Per-step contiguous buffers of length `n * n * factors` laid out as `(r, k, f)`.
+    jacobians: Vec<Vec<Real>>,
+    alive_indices: Vec<Size>,
 }
 
 impl PathwiseHooks for ElementaryJacobians {
@@ -644,7 +646,7 @@ impl PathwiseHooks for ElementaryJacobians {
         new_rates: &[Real],
         gaussians: &[Real],
     ) -> Result<()> {
-        self.computers[step].get_bumps(
+        self.computers[step].get_bumps_flat(
             old_rates,
             discount_ratios,
             new_rates,
@@ -696,7 +698,8 @@ impl PathwiseVegasOuterAccountingEngine {
             .collect::<Result<Vec<_>>>()?;
         let jacobians = ElementaryJacobians {
             computers,
-            jacobians: vec![vec![Matrix::zeros(n, factors); n]; steps],
+            jacobians: vec![vec![0.0; n * n * factors]; steps],
+            alive_indices: evolution.first_alive_rate().to_vec(),
         };
         Ok(Self {
             core,
@@ -722,19 +725,30 @@ impl PathwiseVegasOuterAccountingEngine {
         let factors = self.core.model.number_of_factors();
         let entries = 1 + n + self.number_of_elementary_vegas();
         let scale = self.core.initial_numeraire_value;
+        let step_stride = n * factors;
         for (i, chunk) in values.chunks_exact_mut(entries).enumerate() {
             self.core.write_values(i, chunk);
             let v = &self.core.v[i];
-            let mut out = chunk[n + 1..].iter_mut();
-            for (step, jacobians) in self.jacobians.jacobians.iter().enumerate() {
-                for k in 0..n {
-                    for f in 0..factors {
-                        let sensitivity: Real = (0..n)
-                            .map(|r| v[(step + 1, r)] * jacobians[r][(k, f)])
-                            .sum();
-                        if let Some(slot) = out.next() {
-                            *slot = sensitivity * scale;
-                        }
+            let vegas_out = &mut chunk[n + 1..];
+            vegas_out.fill(0.0);
+            for (step, (jac_step, &alive)) in self
+                .jacobians
+                .jacobians
+                .iter()
+                .zip(&self.jacobians.alive_indices)
+                .enumerate()
+            {
+                let step_out = &mut vegas_out[step * step_stride..(step + 1) * step_stride];
+                for r in alive..n {
+                    let vr = v[(step + 1, r)] * scale;
+                    if vr == 0.0 {
+                        continue;
+                    }
+                    let jac_r = &jac_step[r * step_stride..(r + 1) * step_stride];
+                    let start = alive * factors;
+                    let end = (r + 1) * factors;
+                    for (dst, &src) in step_out[start..end].iter_mut().zip(&jac_r[start..end]) {
+                        *dst += vr * src;
                     }
                 }
             }

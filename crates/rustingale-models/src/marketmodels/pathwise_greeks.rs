@@ -142,6 +142,7 @@ struct JacobianCore {
     displacements: Vec<Spread>,
     e: Matrix,
     ratios: Vec<Real>,
+    ratio_taus: Vec<Real>,
 }
 
 impl JacobianCore {
@@ -165,6 +166,7 @@ impl JacobianCore {
             displacements: displacements.to_vec(),
             e: Matrix::zeros(pseudo_root.rows(), pseudo_root.columns()),
             ratios: vec![0.0; taus.len()],
+            ratio_taus: vec![0.0; taus.len()],
         })
     }
 
@@ -176,13 +178,32 @@ impl JacobianCore {
         discount_ratios: &[Real],
         new_rates: &[Rate],
         gaussians: &[Real],
+        derivative: impl FnMut(Size, Size, Size, Real),
+    ) {
+        self.derivatives_inner::<true>(
+            old_rates,
+            discount_ratios,
+            new_rates,
+            gaussians,
+            derivative,
+        );
+    }
+
+    fn derivatives_inner<const WRITE_ZEROS: bool>(
+        &mut self,
+        old_rates: &[Rate],
+        discount_ratios: &[Real],
+        new_rates: &[Rate],
+        gaussians: &[Real],
         mut derivative: impl FnMut(Size, Size, Size, Real),
     ) {
         let n = self.taus.len();
         let alive = self.alive_index;
         let a = &self.pseudo_root;
         for j in alive..n {
-            self.ratios[j] = (old_rates[j] + self.displacements[j]) * discount_ratios[j + 1];
+            let ratio = (old_rates[j] + self.displacements[j]) * discount_ratios[j + 1];
+            self.ratios[j] = ratio;
+            self.ratio_taus[j] = ratio * self.taus[j];
         }
         for f in 0..a.columns() {
             self.e[(alive, f)] = 0.0;
@@ -192,22 +213,21 @@ impl JacobianCore {
         }
         for f in 0..a.columns() {
             for j in alive..n {
+                let a_jf = a[(j, f)];
+                let scale_jf = new_rates[j] * a_jf;
                 // As in QuantLib, the off-diagonal terms use the undisplaced new rate.
-                for k in alive..j {
-                    derivative(
-                        j,
-                        k,
-                        f,
-                        new_rates[j] * self.ratios[k] * self.taus[k] * a[(j, f)],
-                    );
+                for (offset, &rt) in self.ratio_taus[alive..j].iter().enumerate() {
+                    derivative(j, alive + offset, f, scale_jf * rt);
                 }
-                let diagonal = (2.0 * self.ratios[j] * self.taus[j] * a[(j, f)] - a[(j, f)]
+                let diagonal = (2.0 * self.ratio_taus[j] * a_jf - a_jf
                     + self.e[(j, f)] * self.taus[j]
                     + gaussians[f])
                     * (new_rates[j] + self.displacements[j]);
                 derivative(j, j, f, diagonal);
-                for k in j + 1..n {
-                    derivative(j, k, f, 0.0);
+                if WRITE_ZEROS {
+                    for k in j + 1..n {
+                        derivative(j, k, f, 0.0);
+                    }
                 }
             }
         }
@@ -372,6 +392,38 @@ impl RatePseudoRootJacobianAllElements {
             gaussians,
             |j, k, f, x| {
                 b[j][(k, f)] = x;
+            },
+        );
+        Ok(())
+    }
+
+    /// Fills `out[(j * n + k) * factors + f]` with the derivative of new rate `j` in
+    /// pseudo-root element `(k, f)` for `alive_index <= k <= j < n`.
+    ///
+    /// Assumes entries outside `alive_index <= k <= j < n` are already zeroed.
+    pub(super) fn get_bumps_flat(
+        &mut self,
+        old_rates: &[Rate],
+        discount_ratios: &[Real],
+        new_rates: &[Rate],
+        gaussians: &[Real],
+        out: &mut [Real],
+    ) -> Result<()> {
+        let n = self.core.taus.len();
+        let factors = self.core.pseudo_root.columns();
+        let expected = n * n * factors;
+        ql_require!(
+            out.len() == expected,
+            "flat Jacobian buffer length must be {expected}, got {}",
+            out.len()
+        );
+        self.core.derivatives_inner::<false>(
+            old_rates,
+            discount_ratios,
+            new_rates,
+            gaussians,
+            |j, k, f, x| {
+                out[(j * n + k) * factors + f] = x;
             },
         );
         Ok(())

@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use rustingale_cashflows::{FloatingRateCoupon, IborCoupon};
 use rustingale_core::{DiscountFactor, QlError, Real, Result, Size, Time, ql_require};
 use rustingale_instruments::{
     Instrument, PricingEngine, SwapType, Swaption, SwaptionResults, SwaptionUnderlying,
@@ -109,6 +110,42 @@ struct CurveModel {
     curve: Arc<dyn YieldTermStructure>,
 }
 
+/// Precomputed fixed-leg coupon for one exercise date.
+#[derive(Clone, Copy)]
+struct PreparedFixedCoupon {
+    payment_time: Time,
+    amount: Real,
+}
+
+/// Precomputed floating-leg coupon state for one exercise date.
+#[derive(Clone, Copy)]
+enum FloatingCouponKind {
+    FixedAmount(Real),
+    Forecast {
+        value_time: Time,
+        end_time: Time,
+        spanning_time: Time,
+        nominal_accrual: Real,
+        gearing: Real,
+        spread: Real,
+    },
+}
+
+/// Precomputed floating-leg coupon for one exercise date.
+#[derive(Clone, Copy)]
+struct PreparedFloatingCoupon {
+    payment_time: Time,
+    kind: FloatingCouponKind,
+}
+
+/// Precomputed vanilla swap cash-flow geometry for one exercise date.
+struct PreparedVanillaExercise {
+    time: Time,
+    offset: Time,
+    fixed: Vec<PreparedFixedCoupon>,
+    floating: Vec<PreparedFloatingCoupon>,
+}
+
 /// The exercise value of the underlying swap at a grid point
 /// (`QuantLib::FdmAffineModelSwapInnerValue`): the swap's coupons
 /// starting on or after the exercise date, forecast and discounted on the
@@ -119,11 +156,125 @@ struct FdmAffineModelSwapInnerValue {
     states: StateMap,
     swap: SwaptionUnderlying,
     exercise_dates: Vec<(Time, Date)>,
+    prepared_vanilla: Option<(SwapType, Vec<PreparedVanillaExercise>)>,
     mesher: Arc<dyn FdmMesher>,
     evaluation_date: Date,
 }
 
+fn prepare_vanilla_exercises(
+    swap: &SwaptionUnderlying,
+    exercise_dates: &[(Time, Date)],
+    discount_curve: &dyn YieldTermStructure,
+    forward_curve: &dyn YieldTermStructure,
+    evaluation_date: Date,
+) -> Result<Option<(SwapType, Vec<PreparedVanillaExercise>)>> {
+    let SwaptionUnderlying::Vanilla(vanilla) = swap else {
+        return Ok(None);
+    };
+    let base = vanilla.fixed_vs_floating();
+    let disc_dc = discount_curve.day_counter();
+    let disc_ref = discount_curve.reference_date();
+    let fwd_dc = forward_curve.day_counter();
+    let fwd_ref = forward_curve.reference_date();
+    if disc_dc != fwd_dc || disc_ref != fwd_ref {
+        return Ok(None);
+    }
+
+    let mut exercises = Vec::with_capacity(exercise_dates.len());
+    for &(time, exercise_date) in exercise_dates {
+        let offset = disc_dc.year_fraction(disc_ref, exercise_date);
+
+        let mut fixed = Vec::new();
+        for cf in base.fixed_leg() {
+            let Some(coupon) = cf.as_coupon() else {
+                return Ok(None);
+            };
+            if coupon.accrual_start_date() >= exercise_date {
+                fixed.push(PreparedFixedCoupon {
+                    payment_time: disc_dc.year_fraction(exercise_date, cf.date()) + offset,
+                    amount: cf.amount(evaluation_date)?,
+                });
+            }
+        }
+
+        let mut floating = Vec::new();
+        for cf in base.floating_leg() {
+            let Some(coupon) = cf.as_coupon() else {
+                return Ok(None);
+            };
+            if coupon.accrual_start_date() < exercise_date {
+                continue;
+            }
+            let Some(ic) = cf.as_any().downcast_ref::<IborCoupon>() else {
+                return Ok(None);
+            };
+            if ic.is_in_arrears() || ic.pricer().is_some() {
+                return Ok(None);
+            }
+            let payment_time = disc_dc.year_fraction(exercise_date, cf.date()) + offset;
+            let kind = if ic.has_fixed(evaluation_date, false) {
+                FloatingCouponKind::FixedAmount(cf.amount(evaluation_date)?)
+            } else {
+                let value_time =
+                    fwd_dc.year_fraction(exercise_date, ic.fixing_value_date()?) + offset;
+                let end_time = fwd_dc.year_fraction(exercise_date, ic.fixing_end_date()?) + offset;
+                let spanning_time = ic.spanning_time()?;
+                ql_require!(
+                    spanning_time.is_finite() && spanning_time > 0.0,
+                    "non-positive or non-finite spanning time ({spanning_time}) in swap forecast"
+                );
+                FloatingCouponKind::Forecast {
+                    value_time,
+                    end_time,
+                    spanning_time,
+                    nominal_accrual: coupon.nominal() * coupon.accrual_period(),
+                    gearing: ic.gearing(),
+                    spread: ic.spread(),
+                }
+            };
+            floating.push(PreparedFloatingCoupon { payment_time, kind });
+        }
+
+        exercises.push(PreparedVanillaExercise {
+            time,
+            offset,
+            fixed,
+            floating,
+        });
+    }
+
+    Ok(Some((base.swap_type(), exercises)))
+}
+
 impl FdmAffineModelSwapInnerValue {
+    fn new(
+        discount: CurveModel,
+        forward: CurveModel,
+        states: StateMap,
+        swap: SwaptionUnderlying,
+        exercise_dates: Vec<(Time, Date)>,
+        mesher: Arc<dyn FdmMesher>,
+        evaluation_date: Date,
+    ) -> Result<Self> {
+        let prepared_vanilla = prepare_vanilla_exercises(
+            &swap,
+            &exercise_dates,
+            discount.curve.as_ref(),
+            forward.curve.as_ref(),
+            evaluation_date,
+        )?;
+        Ok(Self {
+            discount,
+            forward,
+            states,
+            swap,
+            exercise_dates,
+            prepared_vanilla,
+            mesher,
+            evaluation_date,
+        })
+    }
+
     fn state(&self, forward: bool, t: Time, iter: &FdmLinearOpIterator) -> Array {
         let x = self.mesher.location(iter, 0);
         match &self.states {
@@ -137,10 +288,82 @@ impl FdmAffineModelSwapInnerValue {
             StateMap::Factors => Array::from_vec(vec![x, self.mesher.location(iter, 1)]),
         }
     }
+    fn prepared_inner_value(
+        &self,
+        swap_type: SwapType,
+        exercises: &[PreparedVanillaExercise],
+        iter: &FdmLinearOpIterator,
+        t: Time,
+    ) -> Result<Real> {
+        let ex = exercises
+            .iter()
+            .find(|e| (e.time - t).abs() <= 1e-10)
+            .ok_or_else(|| QlError::InvalidArgument(format!("no exercise date at time {t}")))?;
+        let disc_state = self.state(false, t, iter);
+        let fwd_state_buf;
+        let fwd_state = match &self.states {
+            StateMap::Factors => &disc_state,
+            StateMap::ShortRate { .. } => {
+                fwd_state_buf = self.state(true, t, iter);
+                &fwd_state_buf
+            }
+        };
+        let mut fixed_npv = 0.0;
+        for c in &ex.fixed {
+            fixed_npv += c.amount
+                * self
+                    .discount
+                    .model
+                    .discount_bond(ex.offset, c.payment_time, &disc_state)?;
+        }
+        let mut float_npv = 0.0;
+        for c in &ex.floating {
+            let amount = match c.kind {
+                FloatingCouponKind::FixedAmount(a) => a,
+                FloatingCouponKind::Forecast {
+                    value_time,
+                    end_time,
+                    spanning_time,
+                    nominal_accrual,
+                    gearing,
+                    spread,
+                } => {
+                    let p_val = self
+                        .forward
+                        .model
+                        .discount_bond(ex.offset, value_time, fwd_state)?;
+                    let p_end = self
+                        .forward
+                        .model
+                        .discount_bond(ex.offset, end_time, fwd_state)?;
+                    ql_require!(
+                        p_end.is_finite() && p_end > 0.0,
+                        "non-positive or non-finite end discount factor ({p_end}) in swap forecast"
+                    );
+                    let rate = (p_val / p_end - 1.0) / spanning_time;
+                    nominal_accrual * (gearing * rate + spread)
+                }
+            };
+            float_npv += amount
+                * self
+                    .discount
+                    .model
+                    .discount_bond(ex.offset, c.payment_time, &disc_state)?;
+        }
+        let mut npv = float_npv - fixed_npv;
+        if swap_type == SwapType::Receiver {
+            npv = -npv;
+        }
+        Ok(npv.max(0.0))
+    }
 }
 
 impl FdmInnerValueCalculator for FdmAffineModelSwapInnerValue {
     fn inner_value(&self, iter: &FdmLinearOpIterator, t: Time) -> Result<Real> {
+        if let Some((swap_type, exercises)) = &self.prepared_vanilla {
+            return self.prepared_inner_value(*swap_type, exercises, iter, t);
+        }
+
         let exercise_date = self
             .exercise_dates
             .iter()
@@ -395,24 +618,24 @@ impl PricingEngine<Swaption> for FdHullWhiteSwaptionEngine {
             &[process],
             &self.settings,
             |mesher, exercise_dates| {
-                Ok(FdmAffineModelSwapInnerValue {
-                    states: StateMap::ShortRate {
-                        discount: model.dynamics()?,
-                        forward: fwd_model.dynamics()?,
-                    },
-                    discount: CurveModel {
+                FdmAffineModelSwapInnerValue::new(
+                    CurveModel {
                         model: Arc::clone(model) as Arc<dyn AffineModel>,
                         curve: Arc::clone(&curve),
                     },
-                    forward: CurveModel {
+                    CurveModel {
                         curve: Arc::clone(fwd_model.term_structure()),
-                        model: fwd_model as Arc<dyn AffineModel>,
+                        model: Arc::clone(&fwd_model) as Arc<dyn AffineModel>,
                     },
-                    swap: swap.clone(),
+                    StateMap::ShortRate {
+                        discount: model.dynamics()?,
+                        forward: fwd_model.dynamics()?,
+                    },
+                    swap.clone(),
                     exercise_dates,
                     mesher,
-                    evaluation_date: self.evaluation_date,
-                })
+                    self.evaluation_date,
+                )
             },
         )?;
         let op = FdmHullWhiteOp::new(&desc.mesher, model, 0)?;
@@ -500,21 +723,21 @@ impl PricingEngine<Swaption> for FdG2SwaptionEngine {
             &processes,
             &self.settings,
             |mesher, exercise_dates| {
-                Ok(FdmAffineModelSwapInnerValue {
-                    states: StateMap::Factors,
-                    discount: CurveModel {
+                FdmAffineModelSwapInnerValue::new(
+                    CurveModel {
                         model: Arc::clone(model) as Arc<dyn AffineModel>,
                         curve: Arc::clone(&curve),
                     },
-                    forward: CurveModel {
+                    CurveModel {
                         curve: Arc::clone(fwd_model.term_structure()),
                         model: fwd_model as Arc<dyn AffineModel>,
                     },
-                    swap: swap.clone(),
+                    StateMap::Factors,
+                    swap.clone(),
                     exercise_dates,
                     mesher,
-                    evaluation_date: self.evaluation_date,
-                })
+                    self.evaluation_date,
+                )
             },
         )?;
         let op = FdmG2Op::new(&desc.mesher, model, 0, 1)?;

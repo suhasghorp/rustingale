@@ -409,12 +409,16 @@ impl<M: TreeLatticeModel> Lattice for TreeLattice<M> {
         let grid = self.model.time_grid();
         let i_from = grid.index(from)?;
         let i_to = grid.index(to)?;
+        let mut scratch: Vec<Real> = Vec::new();
         for i in (i_to..i_from).rev() {
-            let mut new_values = Array::new(self.model.size(i));
+            let size = self.model.size(i);
+            scratch.resize(size, 0.0);
+            let mut new_values = Array::from_vec(std::mem::take(&mut scratch));
             self.model
                 .stepback(i, &asset.state().values, &mut new_values)?;
             asset.state_mut().time = grid[i];
-            asset.state_mut().values = new_values;
+            let old_values = std::mem::replace(&mut asset.state_mut().values, new_values);
+            scratch = old_values.into_vec();
             if i != i_to {
                 asset.adjust_values()?;
             }
@@ -635,5 +639,73 @@ impl TreeLattice2D {
         let p1 = self.tree1.probability(i, index1, branch1);
         let p2 = self.tree2.probability(i, index2, branch2);
         p1 * p2 + self.rho * self.m[(branch1, branch2)] / 36.0
+    }
+
+    /// Rolls `values` (at column `i + 1`) back one step into `new_values` (at column `i`),
+    /// multiplying each 2-D node `(x1, y2)` by `discount_at(x1, y2)`.
+    pub fn stepback_with_discounts<F>(
+        &self,
+        i: Size,
+        values: &[Real],
+        new_values: &mut [Real],
+        mut discount_at: F,
+    ) where
+        F: FnMut(Real, Real) -> Real,
+    {
+        let n1 = self.tree1.size(i);
+        let n2 = self.tree2.size(i);
+        let next_n1 = self.tree1.size(i + 1);
+        let scale = self.rho / 36.0;
+        let c00 = scale * self.m[(0, 0)];
+        let c01 = scale * self.m[(1, 0)];
+        let c02 = scale * self.m[(2, 0)];
+        let c10 = scale * self.m[(0, 1)];
+        let c11 = scale * self.m[(1, 1)];
+        let c12 = scale * self.m[(2, 1)];
+        let c20 = scale * self.m[(0, 2)];
+        let c21 = scale * self.m[(1, 2)];
+        let c22 = scale * self.m[(2, 2)];
+
+        let tree1_cache: Vec<(Real, [Size; 3], [Real; 3])> = (0..n1)
+            .map(|idx1| {
+                (
+                    self.tree1.underlying(i, idx1),
+                    [
+                        self.tree1.descendant(i, idx1, 0),
+                        self.tree1.descendant(i, idx1, 1),
+                        self.tree1.descendant(i, idx1, 2),
+                    ],
+                    [
+                        self.tree1.probability(i, idx1, 0),
+                        self.tree1.probability(i, idx1, 1),
+                        self.tree1.probability(i, idx1, 2),
+                    ],
+                )
+            })
+            .collect();
+
+        for index2 in 0..n2 {
+            let y2 = self.tree2.underlying(i, index2);
+            let d2_0 = self.tree2.descendant(i, index2, 0) * next_n1;
+            let d2_1 = self.tree2.descendant(i, index2, 1) * next_n1;
+            let d2_2 = self.tree2.descendant(i, index2, 2) * next_n1;
+            let p2_0 = self.tree2.probability(i, index2, 0);
+            let p2_1 = self.tree2.probability(i, index2, 1);
+            let p2_2 = self.tree2.probability(i, index2, 2);
+
+            let row_out = &mut new_values[index2 * n1..(index2 + 1) * n1];
+            for (dst, &(x1, d1, p1)) in row_out.iter_mut().zip(&tree1_cache) {
+                let val = (p1[0] * p2_0 + c00) * values[d1[0] + d2_0]
+                    + (p1[1] * p2_0 + c01) * values[d1[1] + d2_0]
+                    + (p1[2] * p2_0 + c02) * values[d1[2] + d2_0]
+                    + (p1[0] * p2_1 + c10) * values[d1[0] + d2_1]
+                    + (p1[1] * p2_1 + c11) * values[d1[1] + d2_1]
+                    + (p1[2] * p2_1 + c12) * values[d1[2] + d2_1]
+                    + (p1[0] * p2_2 + c20) * values[d1[0] + d2_2]
+                    + (p1[1] * p2_2 + c21) * values[d1[1] + d2_2]
+                    + (p1[2] * p2_2 + c22) * values[d1[2] + d2_2];
+                *dst = val * discount_at(x1, y2);
+            }
+        }
     }
 }

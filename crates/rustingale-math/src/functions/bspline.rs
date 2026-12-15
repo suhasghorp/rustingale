@@ -59,26 +59,41 @@ impl BSpline {
     }
 
     fn n_basis(&self, i: usize, p: usize, x: Real) -> Real {
-        if p == 0 {
-            if self.knots[i] <= x && x < self.knots[i + 1] {
+        if !(self.knots[i] <= x && x < self.knots[i + p + 1]) {
+            return 0.0;
+        }
+        let mut stack_buf = [0.0; 9];
+        let mut heap_buf;
+        let n: &mut [Real] = if p < stack_buf.len() {
+            &mut stack_buf[..=p]
+        } else {
+            heap_buf = vec![0.0; p + 1];
+            &mut heap_buf
+        };
+        for (k, val) in n.iter_mut().enumerate() {
+            *val = if self.knots[i + k] <= x && x < self.knots[i + k + 1] {
                 1.0
             } else {
                 0.0
-            }
-        } else {
-            let denom1 = self.knots[i + p] - self.knots[i];
-            let term1 = if denom1 == 0.0 {
-                0.0
-            } else {
-                ((x - self.knots[i]) / denom1) * self.n_basis(i, p - 1, x)
             };
-            let denom2 = self.knots[i + p + 1] - self.knots[i + 1];
-            let term2 = if denom2 == 0.0 {
-                0.0
-            } else {
-                ((self.knots[i + p + 1] - x) / denom2) * self.n_basis(i + 1, p - 1, x)
-            };
-            term1 + term2
         }
+        for d in 1..=p {
+            for k in 0..=(p - d) {
+                let denom1 = self.knots[i + k + d] - self.knots[i + k];
+                let term1 = if denom1 == 0.0 {
+                    0.0
+                } else {
+                    ((x - self.knots[i + k]) / denom1) * n[k]
+                };
+                let denom2 = self.knots[i + k + d + 1] - self.knots[i + k + 1];
+                let term2 = if denom2 == 0.0 {
+                    0.0
+                } else {
+                    ((self.knots[i + k + d + 1] - x) / denom2) * n[k + 1]
+                };
+                n[k] = term1 + term2;
+            }
+        }
+        n[0]
     }
 }

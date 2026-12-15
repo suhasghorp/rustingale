@@ -3,15 +3,15 @@
 //! `ql/termstructures/yield/nonlinearfittingmethods.{hpp,cpp}`.
 
 use crate::bootstrap::BootstrapHelper;
-use crate::termstructure::{TermStructure, TermStructureHeader, impl_term_structure_boilerplate};
+use crate::termstructure::{TermStructureHeader, impl_term_structure_boilerplate};
 use crate::yields::yield_term_structure::YieldTermStructure;
 use rustingale_core::{
     Compounding, DiscountFactor, Natural, QL_EPSILON, QL_MAX_REAL, QlError, Quote, Rate, Real,
-    Result, Size, Time, ql_require,
+    Result, Size, Time, close_enough, ql_require,
 };
 use rustingale_math::array::Array;
 use rustingale_math::functions::{BSpline, BernsteinPolynomial};
-use rustingale_math::interpolations::CubicNaturalSpline;
+use rustingale_math::interpolations::{CubicInterpolation, CubicNaturalSpline};
 use rustingale_math::optimization::{
     Constraint, CostFunction, EndCriteria, EndCriteriaType, NoConstraint, OptimizationMethod,
     Problem, Simplex,
@@ -19,6 +19,7 @@ use rustingale_math::optimization::{
 use rustingale_math::solvers1d::NewtonSafe;
 use rustingale_time::calendars::NullCalendar;
 use rustingale_time::{Calendar, Date, DayCounter, Frequency, InterestRate};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 /// Bond price quote convention (`QuantLib::Bond::Price::Type`).
@@ -542,8 +543,67 @@ pub trait BondFittingMethod: Send + Sync {
         }
     }
 
+    /// Evaluates cutoff-adjusted discount factors for all `times` at parameter vector `x`,
+    /// writing results into `out` (which must have length `times.len()`).
+    fn discounts(&self, x: &Array, times: &[Time], out: &mut [DiscountFactor]) -> Result<()> {
+        ql_require!(
+            out.len() == times.len(),
+            "output length ({}) must match times length ({})",
+            out.len(),
+            times.len()
+        );
+        for (dst, &t) in out.iter_mut().zip(times) {
+            *dst = self.discount(x, t)?;
+        }
+        Ok(())
+    }
+
     /// Clones this fitting method into a boxed trait object.
     fn clone_box(&self) -> Box<dyn BondFittingMethod>;
+}
+
+/// Applies `min_cutoff_time` / `max_cutoff_time` flat-forward extrapolation across `times`,
+/// caching boundary evaluations of `eval_raw` across all elements in the batch.
+fn eval_discounts_with_cutoff(
+    cfg: &BondFittingConfig,
+    times: &[Time],
+    out: &mut [DiscountFactor],
+    mut eval_raw: impl FnMut(Time) -> Result<DiscountFactor>,
+) -> Result<()> {
+    ql_require!(
+        out.len() == times.len(),
+        "output length ({}) must match times length ({})",
+        out.len(),
+        times.len()
+    );
+    let mut min_rate: Option<Real> = None;
+    let mut max_pair: Option<(DiscountFactor, Real)> = None;
+    for (dst, &t) in out.iter_mut().zip(times) {
+        if t < cfg.min_cutoff_time {
+            let slope = if let Some(r) = min_rate {
+                r
+            } else {
+                let r = eval_raw(cfg.min_cutoff_time)?.ln() / cfg.min_cutoff_time;
+                min_rate = Some(r);
+                r
+            };
+            *dst = (slope * t).exp();
+        } else if t > cfg.max_cutoff_time {
+            let (d0, slope) = if let Some(p) = max_pair {
+                p
+            } else {
+                let d0 = eval_raw(cfg.max_cutoff_time)?;
+                let d1 = eval_raw(cfg.max_cutoff_time + 1e-4)?;
+                let slope = (d1.ln() - d0.ln()) * 1e4;
+                max_pair = Some((d0, slope));
+                (d0, slope)
+            };
+            *dst = d0 * (slope * (t - cfg.max_cutoff_time)).exp();
+        } else {
+            *dst = eval_raw(t)?;
+        }
+    }
+    Ok(())
 }
 
 /// Exponential-splines fitting method (`QuantLib::ExponentialSplinesFitting`).
@@ -752,6 +812,8 @@ pub struct CubicBSplinesFitting {
     splines: BSpline,
     size: Size,
     n_idx: Natural,
+    zero_basis: Vec<Real>,
+    n_zero: Real,
 }
 
 impl CubicBSplinesFitting {
@@ -760,27 +822,58 @@ impl CubicBSplinesFitting {
         ql_require!(knots.len() >= 8, "at least 8 knots are required");
         let splines = BSpline::new(3, (knots.len() - 5) as Natural, knots.to_vec())?;
         let basis_functions = knots.len() - 4;
-        let (size, n_idx) = if config.constrain_at_zero {
+        let (size, n_idx, zero_basis, n_zero) = if config.constrain_at_zero {
             let n_idx = 1;
+            let n_zero = splines.value(n_idx, 0.0)?;
             ql_require!(
-                splines.value(n_idx, 0.0)?.abs() > QL_EPSILON,
+                n_zero.abs() > QL_EPSILON,
                 "N_th cubic B-spline must be nonzero at t=0"
             );
-            (basis_functions - 1, n_idx)
+            let sz = basis_functions - 1;
+            let mut zb = Vec::with_capacity(sz);
+            for i in 0..sz {
+                let basis_idx = if i < n_idx as usize { i } else { i + 1 } as Natural;
+                zb.push(splines.value(basis_idx, 0.0)?);
+            }
+            (sz, n_idx, zb, n_zero)
         } else {
-            (basis_functions, 0)
+            (basis_functions, 0, Vec::new(), 0.0)
         };
         Ok(Self {
             config,
             splines,
             size,
             n_idx,
+            zero_basis,
+            n_zero,
         })
     }
 
     /// Evaluates the `i`-th cubic B-spline basis function at time `t`.
     pub fn basis_function(&self, i: Natural, t: Time) -> Result<Real> {
         self.splines.value(i, t)
+    }
+
+    fn coeff_at_zero(&self, x: &Array) -> Real {
+        let sum: Real = (0..self.size).map(|i| x[i] * self.zero_basis[i]).sum();
+        (1.0 - sum) / self.n_zero
+    }
+
+    fn eval_with_coeff(&self, x: &Array, coeff: Option<Real>, t: Time) -> Result<DiscountFactor> {
+        let mut d = 0.0;
+        if let Some(c) = coeff {
+            let n_usize = self.n_idx as usize;
+            for i in 0..self.size {
+                let basis_idx = if i < n_usize { i } else { i + 1 } as Natural;
+                d += x[i] * self.splines.value(basis_idx, t)?;
+            }
+            d += c * self.splines.value(self.n_idx, t)?;
+        } else {
+            for i in 0..self.size {
+                d += x[i] * self.splines.value(i as Natural, t)?;
+            }
+        }
+        Ok(d)
     }
 }
 
@@ -790,23 +883,15 @@ impl BondFittingMethod for CubicBSplinesFitting {
     }
 
     fn discount_function(&self, x: &Array, t: Time) -> Result<DiscountFactor> {
-        let mut d = 0.0;
-        if self.config.constrain_at_zero {
-            let mut sum = 0.0;
-            let n_usize = self.n_idx as usize;
-            for i in 0..self.size {
-                let basis_idx = if i < n_usize { i } else { i + 1 } as Natural;
-                d += x[i] * self.splines.value(basis_idx, t)?;
-                sum += x[i] * self.splines.value(basis_idx, 0.0)?;
-            }
-            let coeff = (1.0 - sum) / self.splines.value(self.n_idx, 0.0)?;
-            d += coeff * self.splines.value(self.n_idx, t)?;
-        } else {
-            for i in 0..self.size {
-                d += x[i] * self.splines.value(i as Natural, t)?;
-            }
-        }
-        Ok(d)
+        let coeff = self.config.constrain_at_zero.then(|| self.coeff_at_zero(x));
+        self.eval_with_coeff(x, coeff, t)
+    }
+
+    fn discounts(&self, x: &Array, times: &[Time], out: &mut [DiscountFactor]) -> Result<()> {
+        let coeff = self.config.constrain_at_zero.then(|| self.coeff_at_zero(x));
+        eval_discounts_with_cutoff(&self.config, times, out, |t| {
+            self.eval_with_coeff(x, coeff, t)
+        })
     }
 
     fn config(&self) -> &BondFittingConfig {
@@ -852,14 +937,7 @@ impl NaturalCubicFitting {
             size,
         })
     }
-}
-
-impl BondFittingMethod for NaturalCubicFitting {
-    fn size(&self) -> Size {
-        self.size
-    }
-
-    fn discount_function(&self, x: &Array, t: Time) -> Result<DiscountFactor> {
+    fn build_spline(&self, x: &Array) -> Result<CubicInterpolation> {
         let n = self.knot_times.len();
         ql_require!(
             x.len() == self.size,
@@ -877,9 +955,28 @@ impl BondFittingMethod for NaturalCubicFitting {
             );
             y.push(val);
         }
-        let spline = CubicNaturalSpline::new(self.knot_times.clone(), y)?;
+        CubicNaturalSpline::new(self.knot_times.clone(), y)
+    }
+}
+
+impl BondFittingMethod for NaturalCubicFitting {
+    fn size(&self) -> Size {
+        self.size
+    }
+
+    fn discount_function(&self, x: &Array, t: Time) -> Result<DiscountFactor> {
+        let spline = self.build_spline(x)?;
+        let n = self.knot_times.len();
         let clamped_t = t.clamp(self.knot_times[0], self.knot_times[n - 1]);
         spline.value(clamped_t)
+    }
+
+    fn discounts(&self, x: &Array, times: &[Time], out: &mut [DiscountFactor]) -> Result<()> {
+        let spline = self.build_spline(x)?;
+        let n = self.knot_times.len();
+        let lo = self.knot_times[0];
+        let hi = self.knot_times[n - 1];
+        eval_discounts_with_cutoff(&self.config, times, out, |t| spline.value(t.clamp(lo, hi)))
     }
 
     fn config(&self) -> &BondFittingConfig {
@@ -1019,6 +1116,29 @@ impl BondFittingMethod for SpreadFittingMethod {
             self.method.discount(x, t)? * self.discounting_curve.discount_time(t, true)?
                 / self.rebase,
         )
+    }
+
+    fn discounts(&self, x: &Array, times: &[Time], out: &mut [DiscountFactor]) -> Result<()> {
+        ql_require!(
+            out.len() == times.len(),
+            "output length ({}) must match times length ({})",
+            out.len(),
+            times.len()
+        );
+        if times
+            .iter()
+            .all(|&t| t >= self.config.min_cutoff_time && t <= self.config.max_cutoff_time)
+        {
+            self.method.discounts(x, times, out)?;
+            for (dst, &t) in out.iter_mut().zip(times) {
+                *dst = (*dst * self.discounting_curve.discount_time(t, true)?) / self.rebase;
+            }
+            return Ok(());
+        }
+        for (dst, &t) in out.iter_mut().zip(times) {
+            *dst = self.discount(x, t)?;
+        }
+        Ok(())
     }
 
     fn config(&self) -> &BondFittingConfig {
@@ -1429,15 +1549,15 @@ impl FittedBondDiscountCurve {
             self.config.accuracy,
         )?;
 
-        let cost = BondFittingCost {
-            header: &self.header,
-            max_date: self.max_date,
-            helpers: &self.bond_helpers,
-            method: &*self.fitting_method,
-            weights: &weights,
-            l2: &l2,
-            guess: &guess_arr,
-        };
+        let cost = BondFittingCost::new(
+            &self.header,
+            self.max_date,
+            &self.bond_helpers,
+            &*self.fitting_method,
+            &weights,
+            &l2,
+            &guess_arr,
+        )?;
 
         let mut problem = Problem::new(&cost, &*cfg.constraint, guess_arr.clone());
         let error_code = if let Some(ref opt_arc) = cfg.optimization_method {
@@ -1480,81 +1600,149 @@ impl YieldTermStructure for FittedBondDiscountCurve {
     }
 }
 
-/// Lightweight curve view evaluated at a trial parameter vector `x` inside [`BondFittingCost`].
-struct TrialFittedCurve {
-    header: TermStructureHeader,
-    max_date: Date,
-    method: Box<dyn BondFittingMethod>,
-    x: Array,
-}
-
-impl rustingale_math::interpolations::Extrapolator for TrialFittedCurve {
-    fn enable_extrapolation(&mut self) {}
-    fn disable_extrapolation(&mut self) {}
-    fn allows_extrapolation(&self) -> bool {
-        self.header.allows_extrapolation()
-    }
-}
-
-impl TermStructure for TrialFittedCurve {
-    fn day_counter(&self) -> &DayCounter {
-        self.header.day_counter()
-    }
-    fn reference_date(&self) -> Date {
-        self.header.reference_date()
-    }
-    fn max_date(&self) -> Date {
-        self.max_date
-    }
-    fn calendar(&self) -> &Calendar {
-        self.header.calendar()
-    }
-    fn settlement_days(&self) -> Option<Natural> {
-        self.header.settlement_days()
-    }
-}
-
-impl YieldTermStructure for TrialFittedCurve {
-    fn discount_impl(&self, t: Time) -> Result<DiscountFactor> {
-        self.method.discount(&self.x, t)
-    }
+struct PreparedBond {
+    quote: Real,
+    price_type: BondPriceType,
+    accrued_amount: Real,
+    notional: Real,
+    sett_idx: usize,
+    flows: Vec<(usize, Real)>,
 }
 
 struct BondFittingCost<'a> {
-    header: &'a TermStructureHeader,
-    max_date: Date,
-    helpers: &'a [Arc<dyn FittedBondHelper>],
     method: &'a dyn BondFittingMethod,
+    unique_times: Vec<Time>,
+    bonds: Vec<PreparedBond>,
     weights: &'a Array,
     l2: &'a Array,
     guess: &'a Array,
 }
 
+impl<'a> BondFittingCost<'a> {
+    fn new(
+        header: &TermStructureHeader,
+        max_date: Date,
+        helpers: &[Arc<dyn FittedBondHelper>],
+        method: &'a dyn BondFittingMethod,
+        weights: &'a Array,
+        l2: &'a Array,
+        guess: &'a Array,
+    ) -> Result<Self> {
+        let dc = header.day_counter();
+        let ref_date = header.reference_date();
+        let extrap = header.allows_extrapolation();
+        let max_time = dc.year_fraction(ref_date, max_date);
+
+        let mut date_to_idx: BTreeMap<Date, usize> = BTreeMap::new();
+        let mut unique_times: Vec<Time> = Vec::new();
+        let mut index_of = |d: Date| -> Result<usize> {
+            if let Some(&idx) = date_to_idx.get(&d) {
+                return Ok(idx);
+            }
+            let t = dc.year_fraction(ref_date, d);
+            ql_require!(t >= 0.0, "negative time ({t}) given");
+            if !extrap && t > max_time && !close_enough(t, max_time) {
+                return Err(QlError::OutOfRange(format!(
+                    "time ({t}) is past max curve time ({max_time})"
+                )));
+            }
+            let idx = unique_times.len();
+            unique_times.push(t);
+            date_to_idx.insert(d, idx);
+            Ok(idx)
+        };
+
+        let mut bonds = Vec::with_capacity(helpers.len());
+        for helper in helpers {
+            let sched = helper.schedule();
+            let sett_date = sched.settlement_date();
+            let sett_idx = index_of(sett_date)?;
+            let mut flows = Vec::new();
+            for cf in sched.cashflows() {
+                if cf.payment_date > sett_date {
+                    flows.push((index_of(cf.payment_date)?, cf.amount));
+                }
+            }
+            bonds.push(PreparedBond {
+                quote: helper.quote()?,
+                price_type: helper.price_type(),
+                accrued_amount: sched.accrued_amount(),
+                notional: sched.notional(),
+                sett_idx,
+                flows,
+            });
+        }
+
+        Ok(Self {
+            method,
+            unique_times,
+            bonds,
+            weights,
+            l2,
+            guess,
+        })
+    }
+
+    #[inline]
+    fn bond_error(bond: &PreparedBond, dfs: &[DiscountFactor]) -> Real {
+        let sett_df = dfs[bond.sett_idx];
+        let mut npv = 0.0;
+        for &(idx, amount) in &bond.flows {
+            npv += amount * dfs[idx];
+        }
+        let dirty = (npv / sett_df) * 100.0 / bond.notional;
+        let implied = match bond.price_type {
+            BondPriceType::Clean => dirty - bond.accrued_amount,
+            BondPriceType::Dirty => dirty,
+        };
+        bond.quote - implied
+    }
+
+    fn with_discounts<T>(&self, x: &Array, f: impl FnOnce(&[DiscountFactor]) -> T) -> Result<T> {
+        let len = self.unique_times.len();
+        let mut stack_buf = [0.0; 128];
+        let mut heap_buf;
+        let dfs: &mut [DiscountFactor] = if len <= stack_buf.len() {
+            &mut stack_buf[..len]
+        } else {
+            heap_buf = vec![0.0; len];
+            &mut heap_buf
+        };
+        self.method.discounts(x, &self.unique_times, dfs)?;
+        Ok(f(dfs))
+    }
+}
+
 impl CostFunction for BondFittingCost<'_> {
     fn value(&self, x: &Array) -> Result<Real> {
-        let vals = self.values(x)?;
-        Ok(vals.iter().sum())
+        self.with_discounts(x, |dfs| {
+            let mut sum = 0.0;
+            for (i, bond) in self.bonds.iter().enumerate() {
+                let weighted = self.weights[i] * Self::bond_error(bond, dfs);
+                sum += weighted * weighted;
+            }
+            for i in 0..self.l2.len() {
+                let diff = x[i] - self.guess[i];
+                sum += self.l2[i] * diff * diff;
+            }
+            sum
+        })
     }
 
     fn values(&self, x: &Array) -> Result<Array> {
-        let n = self.helpers.len();
+        let n = self.bonds.len();
         let m = self.l2.len();
-        let trial_curve = TrialFittedCurve {
-            header: self.header.clone(),
-            max_date: self.max_date,
-            method: self.method.clone_box(),
-            x: x.clone(),
-        };
-        let mut out = Vec::with_capacity(n + m);
-        for (i, helper) in self.helpers.iter().enumerate() {
-            let err = helper.quote_error(&trial_curve)?;
-            let weighted = self.weights[i] * err;
-            out.push(weighted * weighted);
-        }
-        for i in 0..m {
-            let diff = x[i] - self.guess[i];
-            out.push(self.l2[i] * diff * diff);
-        }
-        Ok(Array::from_vec(out))
+        self.with_discounts(x, |dfs| {
+            let mut out = Vec::with_capacity(n + m);
+            for (i, bond) in self.bonds.iter().enumerate() {
+                let weighted = self.weights[i] * Self::bond_error(bond, dfs);
+                out.push(weighted * weighted);
+            }
+            for i in 0..m {
+                let diff = x[i] - self.guess[i];
+                out.push(self.l2[i] * diff * diff);
+            }
+            Array::from_vec(out)
+        })
     }
 }

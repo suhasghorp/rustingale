@@ -829,6 +829,7 @@ pub fn collect_node_data(
     let exercises = is_exercise_time.iter().filter(|&&b| b).count();
 
     let mut collected = vec![vec![NodeData::default(); number_of_paths]; exercises + 1];
+    let mut basis_buf = Vec::with_capacity(16);
     for path in 0..number_of_paths {
         evolver.start_new_path()?;
         product.reset();
@@ -859,7 +860,8 @@ pub fn collect_node_data(
                 data.exercise_value = ev.amount
                     * rebate_discounters[ev.time_index].numeraire_bonds(state, numeraire)
                     / principal;
-                data_provider.values(state, &mut data.values);
+                data_provider.values(state, &mut basis_buf);
+                data.values.copy_from_slice_or_assign(&basis_buf);
                 let cv = control.value(state);
                 data.control_value = cv.amount
                     * control_discounters[cv.time_index].numeraire_bonds(state, numeraire)

@@ -112,6 +112,19 @@ impl TreeLatticeModel for TwoFactorShortRateTreeModel {
     fn probability(&self, i: Size, index: Size, branch: Size) -> Real {
         self.lattice2d.probability(i, index, branch)
     }
+
+    fn stepback(&self, i: Size, values: &Array, new_values: &mut Array) -> Result<()> {
+        let t = self.lattice2d.time_grid()[i];
+        let dt = self.lattice2d.time_grid().dt(i);
+        let dynamics = self.dynamics.as_ref();
+        self.lattice2d.stepback_with_discounts(
+            i,
+            values.as_slice(),
+            new_values.as_mut_slice(),
+            |x, y| (-dynamics.short_rate(t, x, y) * dt).exp(),
+        );
+        Ok(())
+    }
 }
 
 /// Recombining 2-D trinomial lattice discretizing a two-factor short-rate model
