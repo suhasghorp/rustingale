@@ -27,6 +27,7 @@ pub struct FdmExtendedOrnsteinUhlenbeckOp {
     direction: Size,
     dimensions: Size,
     x: Array,
+    drift_buf: Vec<Real>,
     dx_map: TripleBandLinearOp,
     dxx_map: TripleBandLinearOp,
     map_t: TripleBandLinearOp,
@@ -55,22 +56,34 @@ impl FdmExtendedOrnsteinUhlenbeckOp {
     ) -> Result<Self> {
         let variance = process.volatility() * process.volatility();
         let diffusion = Array::from_elem(mesher.layout().size(), 0.5 * variance);
+        let x = mesher.locations(direction);
+        let x_len = x.len();
         Ok(Self {
             process,
             discount_curve,
             direction,
             dimensions: mesher.layout().dim().len(),
-            x: mesher.locations(direction),
+            x,
+            drift_buf: vec![0.0; x_len],
             dx_map: first_derivative_op(direction, mesher)?,
             dxx_map: second_derivative_op(direction, mesher)?.mult(&diffusion)?,
             map_t: TripleBandLinearOp::new(direction, Arc::clone(mesher))?,
         })
+    }
+
+    /// Accumulates `out += self * u` directly into `out`.
+    pub(super) fn apply_add_into(&self, u: &Array, out: &mut [Real]) -> Result<()> {
+        self.map_t.apply_add_into_slice(u.as_slice(), out)
     }
 }
 
 impl FdmLinearOp for FdmExtendedOrnsteinUhlenbeckOp {
     fn apply(&self, u: &Array) -> Result<Array> {
         self.map_t.apply(u)
+    }
+
+    fn apply_into(&self, u: &Array, out: &mut [Real]) -> Result<()> {
+        self.map_t.apply_into_slice(u.as_slice(), out)
     }
 
     fn to_matrix(&self) -> Result<SparseMatrix> {
@@ -89,17 +102,20 @@ impl FdmLinearOpComposite for FdmExtendedOrnsteinUhlenbeckOp {
             .as_deref()
             .map_or(Ok(0.0), |curve| forward_rate(curve, t1, t2))?;
         let t = Real::midpoint(t1, t2);
-        let drift: Array = self.x.iter().map(|&x| self.process.drift(t, x)).collect();
-        self.map_t.axpyb(
-            &drift,
-            &self.dx_map,
-            &self.dxx_map,
-            &Array::from_elem(1, -r),
-        )
+        for (dst, &xi) in self.drift_buf.iter_mut().zip(self.x.iter()) {
+            *dst = self.process.drift(t, xi);
+        }
+        self.map_t
+            .axpyb_scaled(&self.drift_buf, &self.dx_map, &[], &self.dxx_map, &[-r])
     }
 
     fn apply_mixed(&self, r: &Array) -> Result<Array> {
         Ok(Array::new(r.len()))
+    }
+
+    fn apply_mixed_into(&self, _r: &Array, out: &mut [Real]) -> Result<()> {
+        out.fill(0.0);
+        Ok(())
     }
 
     fn apply_direction(&self, direction: Size, r: &Array) -> Result<Array> {
@@ -110,11 +126,37 @@ impl FdmLinearOpComposite for FdmExtendedOrnsteinUhlenbeckOp {
         }
     }
 
+    fn apply_direction_into(&self, direction: Size, r: &Array, out: &mut [Real]) -> Result<()> {
+        if direction == self.direction {
+            self.map_t.apply_into_slice(r.as_slice(), out)
+        } else {
+            out.fill(0.0);
+            Ok(())
+        }
+    }
+
     fn solve_splitting(&self, direction: Size, r: &Array, a: Real) -> Result<Array> {
         if direction == self.direction {
             self.map_t.solve_splitting(r, a, 1.0)
         } else {
             Ok(r.clone())
+        }
+    }
+
+    fn solve_splitting_into(
+        &self,
+        direction: Size,
+        r: &Array,
+        a: Real,
+        out: &mut [Real],
+        temp: &mut Vec<Real>,
+    ) -> Result<()> {
+        if direction == self.direction {
+            self.map_t
+                .solve_splitting_into(r.as_slice(), a, 1.0, out, temp)
+        } else {
+            out.copy_from_slice(r.as_slice());
+            Ok(())
         }
     }
 

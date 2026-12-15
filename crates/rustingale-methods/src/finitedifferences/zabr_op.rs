@@ -89,7 +89,16 @@ impl FdmZabrOp {
 
 impl FdmLinearOp for FdmZabrOp {
     fn apply(&self, u: &Array) -> Result<Array> {
-        Ok(&(&self.volatility.apply(u)? + &self.forward.apply(u)?) + &self.correlation.apply(u)?)
+        let mut out = vec![0.0_f64; u.len()];
+        self.apply_into(u, &mut out)?;
+        Ok(Array::from_vec(out))
+    }
+
+    fn apply_into(&self, u: &Array, out: &mut [Real]) -> Result<()> {
+        let u_s = u.as_slice();
+        self.forward.apply_into_slice(u_s, out)?;
+        self.volatility.apply_add_into_slice(u_s, out)?;
+        self.correlation.apply_add_into_slice(u_s, out)
     }
 
     fn to_matrix(&self) -> Result<SparseMatrix> {
@@ -119,12 +128,32 @@ impl FdmLinearOpComposite for FdmZabrOp {
         self.correlation.apply(r)
     }
 
+    fn apply_mixed_into(&self, r: &Array, out: &mut [Real]) -> Result<()> {
+        self.correlation.apply_into_slice(r.as_slice(), out)
+    }
+
     fn apply_direction(&self, direction: Size, r: &Array) -> Result<Array> {
         self.map(direction)?.apply(r)
     }
 
+    fn apply_direction_into(&self, direction: Size, r: &Array, out: &mut [Real]) -> Result<()> {
+        self.map(direction)?.apply_into_slice(r.as_slice(), out)
+    }
+
     fn solve_splitting(&self, direction: Size, r: &Array, dt: Real) -> Result<Array> {
         self.map(direction)?.solve_splitting(r, dt, 1.0)
+    }
+
+    fn solve_splitting_into(
+        &self,
+        direction: Size,
+        r: &Array,
+        dt: Real,
+        out: &mut [Real],
+        temp: &mut Vec<Real>,
+    ) -> Result<()> {
+        self.map(direction)?
+            .solve_splitting_into(r.as_slice(), dt, 1.0, out, temp)
     }
 
     fn preconditioner(&self, r: &Array, dt: Real) -> Result<Array> {

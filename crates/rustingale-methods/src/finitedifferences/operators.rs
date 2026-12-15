@@ -17,6 +17,19 @@ pub trait FdmLinearOp: Send + Sync {
     /// Applies the operator to vector `r`.
     fn apply(&self, r: &Array) -> Result<Array>;
 
+    /// Applies the operator to vector `r`, writing the result into `out`.
+    fn apply_into(&self, r: &Array, out: &mut [Real]) -> Result<()> {
+        let res = self.apply(r)?;
+        ql_require!(
+            out.len() == res.len(),
+            "inconsistent output buffer length in apply_into ({} vs {})",
+            out.len(),
+            res.len()
+        );
+        out.copy_from_slice(res.as_slice());
+        Ok(())
+    }
+
     /// Exports the operator as a sparse matrix.
     fn to_matrix(&self) -> Result<SparseMatrix>;
 }
@@ -33,11 +46,57 @@ pub trait FdmLinearOpComposite: FdmLinearOp {
     /// Applies the mixed-derivative portion of the operator.
     fn apply_mixed(&self, r: &Array) -> Result<Array>;
 
+    /// Applies the mixed-derivative portion of the operator into `out`.
+    fn apply_mixed_into(&self, r: &Array, out: &mut [Real]) -> Result<()> {
+        let res = self.apply_mixed(r)?;
+        ql_require!(
+            out.len() == res.len(),
+            "inconsistent output buffer length in apply_mixed_into ({} vs {})",
+            out.len(),
+            res.len()
+        );
+        out.copy_from_slice(res.as_slice());
+        Ok(())
+    }
+
     /// Applies the 1-D splitting along `direction`.
     fn apply_direction(&self, direction: Size, r: &Array) -> Result<Array>;
 
+    /// Applies the 1-D splitting along `direction` into `out`.
+    fn apply_direction_into(&self, direction: Size, r: &Array, out: &mut [Real]) -> Result<()> {
+        let res = self.apply_direction(direction, r)?;
+        ql_require!(
+            out.len() == res.len(),
+            "inconsistent output buffer length in apply_direction_into ({} vs {})",
+            out.len(),
+            res.len()
+        );
+        out.copy_from_slice(res.as_slice());
+        Ok(())
+    }
+
     /// Solves $(I - s L_{\text{direction}}) x = r$.
     fn solve_splitting(&self, direction: Size, r: &Array, s: Real) -> Result<Array>;
+
+    /// Solves $(I - s L_{\text{direction}}) x = r$ into `out`, reusing `temp`.
+    fn solve_splitting_into(
+        &self,
+        direction: Size,
+        r: &Array,
+        s: Real,
+        out: &mut [Real],
+        _temp: &mut Vec<Real>,
+    ) -> Result<()> {
+        let res = self.solve_splitting(direction, r, s)?;
+        ql_require!(
+            out.len() == res.len(),
+            "inconsistent output buffer length in solve_splitting_into ({} vs {})",
+            out.len(),
+            res.len()
+        );
+        out.copy_from_slice(res.as_slice());
+        Ok(())
+    }
 
     /// Applies an incomplete-LU or splitting preconditioner for iterative schemes.
     fn preconditioner(&self, r: &Array, s: Real) -> Result<Array>;
@@ -54,9 +113,9 @@ pub trait FdmLinearOpComposite: FdmLinearOp {
 #[derive(Clone)]
 pub struct TripleBandLinearOp {
     direction: Size,
-    i0: Vec<Size>,
-    i2: Vec<Size>,
-    reverse_index: Vec<Size>,
+    i0: Arc<[Size]>,
+    i2: Arc<[Size]>,
+    reverse_index: Arc<[Size]>,
     lower: Vec<Real>,
     diag: Vec<Real>,
     upper: Vec<Real>,
@@ -107,9 +166,9 @@ impl TripleBandLinearOp {
 
         Ok(Self {
             direction,
-            i0,
-            i2,
-            reverse_index,
+            i0: Arc::from(i0),
+            i2: Arc::from(i2),
+            reverse_index: Arc::from(reverse_index),
             lower: vec![0.0; n],
             diag: vec![0.0; n],
             upper: vec![0.0; n],
@@ -159,6 +218,21 @@ impl TripleBandLinearOp {
 
     /// Computes `self = a * x + y + b` (affine band combination).
     pub fn axpyb(&mut self, a: &Array, x: &Self, y: &Self, b: &Array) -> Result<()> {
+        self.axpyb_scaled(a.as_slice(), x, &[], y, b.as_slice())
+    }
+
+    /// Computes `self = diag(a) * x + diag(y_scale) * y + diag(b)` without cloning `y`.
+    ///
+    /// Empty `a` or `b` omits that term; empty `y_scale` scales `y` by `1.0`.
+    /// Length-`1` slices broadcast across all grid points.
+    pub fn axpyb_scaled(
+        &mut self,
+        a: &[Real],
+        x: &Self,
+        y_scale: &[Real],
+        y: &Self,
+        b: &[Real],
+    ) -> Result<()> {
         let size = self.mesher.layout().size();
         ql_require!(
             self.diag.len() == size
@@ -178,39 +252,71 @@ impl TripleBandLinearOp {
             a.len()
         );
         ql_require!(
+            y_scale.is_empty() || y_scale.len() == 1 || y_scale.len() == size,
+            "inconsistent length of y_scale ({}) in axpyb (expected 0, 1, or {size})",
+            y_scale.len()
+        );
+        ql_require!(
             b.is_empty() || b.len() == 1 || b.len() == size,
             "inconsistent length of b ({}) in axpyb (expected 0, 1, or {size})",
             b.len()
         );
+
+        let one = [1.0_f64];
+        let ys = if y_scale.is_empty() { &one } else { y_scale };
+        let yinc = usize::from(ys.len() > 1);
+
+        let s_diag = &mut self.diag[..size];
+        let s_lower = &mut self.lower[..size];
+        let s_upper = &mut self.upper[..size];
+        let x_diag = &x.diag[..size];
+        let x_lower = &x.lower[..size];
+        let x_upper = &x.upper[..size];
+        let y_diag = &y.diag[..size];
+        let y_lower = &y.lower[..size];
+        let y_upper = &y.upper[..size];
+
         if a.is_empty() {
             if b.is_empty() {
-                self.diag.copy_from_slice(&y.diag);
-                self.lower.copy_from_slice(&y.lower);
-                self.upper.copy_from_slice(&y.upper);
+                if y_scale.is_empty() {
+                    s_diag.copy_from_slice(y_diag);
+                    s_lower.copy_from_slice(y_lower);
+                    s_upper.copy_from_slice(y_upper);
+                } else {
+                    for i in 0..size {
+                        let k = ys[i * yinc];
+                        s_diag[i] = k * y_diag[i];
+                        s_lower[i] = k * y_lower[i];
+                        s_upper[i] = k * y_upper[i];
+                    }
+                }
             } else {
                 let binc = usize::from(b.len() > 1);
                 for i in 0..size {
-                    self.diag[i] = y.diag[i] + b[i * binc];
-                    self.lower[i] = y.lower[i];
-                    self.upper[i] = y.upper[i];
+                    let k = ys[i * yinc];
+                    s_diag[i] = k * y_diag[i] + b[i * binc];
+                    s_lower[i] = k * y_lower[i];
+                    s_upper[i] = k * y_upper[i];
                 }
             }
         } else if b.is_empty() {
             let ainc = usize::from(a.len() > 1);
             for i in 0..size {
                 let s = a[i * ainc];
-                self.diag[i] = y.diag[i] + s * x.diag[i];
-                self.lower[i] = y.lower[i] + s * x.lower[i];
-                self.upper[i] = y.upper[i] + s * x.upper[i];
+                let k = ys[i * yinc];
+                s_diag[i] = k * y_diag[i] + s * x_diag[i];
+                s_lower[i] = k * y_lower[i] + s * x_lower[i];
+                s_upper[i] = k * y_upper[i] + s * x_upper[i];
             }
         } else {
             let ainc = usize::from(a.len() > 1);
             let binc = usize::from(b.len() > 1);
             for i in 0..size {
                 let s = a[i * ainc];
-                self.diag[i] = y.diag[i] + s * x.diag[i] + b[i * binc];
-                self.lower[i] = y.lower[i] + s * x.lower[i];
-                self.upper[i] = y.upper[i] + s * x.upper[i];
+                let k = ys[i * yinc];
+                s_diag[i] = k * y_diag[i] + s * x_diag[i] + b[i * binc];
+                s_lower[i] = k * y_lower[i] + s * x_lower[i];
+                s_upper[i] = k * y_upper[i] + s * x_upper[i];
             }
         }
         Ok(())
@@ -272,65 +378,146 @@ impl TripleBandLinearOp {
     /// Solves $(a \cdot \text{self} + b I) x = r$ via Thomas tridiagonal elimination.
     pub fn solve_splitting(&self, r: &Array, a: Real, b: Real) -> Result<Array> {
         let size = self.mesher.layout().size();
-        ql_require!(r.len() == size, "inconsistent size of rhs");
-        if size == 0 {
-            return Ok(Array::new(0));
-        }
-
-        let idx = |j: Size| -> Size {
-            if self.direction == 0 {
-                j
-            } else {
-                self.reverse_index[j]
-            }
-        };
-
-        let mut result = Array::new(size);
-        if size == 1 {
-            let i0 = idx(0);
-            let beta = a * self.diag[i0] + b;
-            ql_require!(!close(beta, 0.0), "division by zero in solve_splitting");
-            result[i0] = r[i0] / beta;
-            return Ok(result);
-        }
-
+        let mut out = vec![0.0_f64; size];
         let mut temp = vec![0.0_f64; size];
-        let mut previous = idx(0);
-        let mut beta = a * self.diag[previous] + b;
-        ql_require!(!close(beta, 0.0), "division by zero in solve_splitting");
-        beta = 1.0 / beta;
-        result[previous] = r[previous] * beta;
+        self.solve_splitting_into(r.as_slice(), a, b, &mut out, &mut temp)?;
+        Ok(Array::from_vec(out))
+    }
 
-        for (j, temp_j) in temp.iter_mut().enumerate().take(size).skip(1) {
-            let current = idx(j);
-            *temp_j = a * self.upper[previous] * beta;
-            beta = b + a * (self.diag[current] - *temp_j * self.lower[current]);
+    /// Solves $(a \cdot \text{self} + b I) x = r$ into `out`, reusing `temp`.
+    pub fn solve_splitting_into(
+        &self,
+        r: &[Real],
+        a: Real,
+        b: Real,
+        out: &mut [Real],
+        temp: &mut Vec<Real>,
+    ) -> Result<()> {
+        let size = self.mesher.layout().size();
+        ql_require!(r.len() == size, "inconsistent size of rhs");
+        ql_require!(out.len() == size, "inconsistent size of out");
+        if size == 0 {
+            return Ok(());
+        }
+
+        let r = &r[..size];
+        let out = &mut out[..size];
+        let lower = &self.lower[..size];
+        let diag = &self.diag[..size];
+        let upper = &self.upper[..size];
+
+        if size == 1 {
+            let i0 = if self.direction == 0 {
+                0
+            } else {
+                self.reverse_index[0]
+            };
+            let beta = a * diag[i0] + b;
+            ql_require!(!close(beta, 0.0), "division by zero in solve_splitting");
+            out[i0] = r[i0] / beta;
+            return Ok(());
+        }
+
+        if temp.len() < size {
+            temp.resize(size, 0.0);
+        }
+        let temp = &mut temp[..size];
+
+        if self.direction == 0 {
+            let mut beta = a * diag[0] + b;
             ql_require!(!close(beta, 0.0), "division by zero in solve_splitting");
             beta = 1.0 / beta;
-            result[current] = (r[current] - a * self.lower[current] * result[previous]) * beta;
-            previous = current;
-        }
+            out[0] = r[0] * beta;
 
-        for j in (1..=(size - 2)).rev() {
-            let ij = idx(j);
-            let ij1 = idx(j + 1);
-            result[ij] -= temp[j + 1] * result[ij1];
+            for j in 1..size {
+                let t_j = a * upper[j - 1] * beta;
+                temp[j] = t_j;
+                beta = b + a * (diag[j] - t_j * lower[j]);
+                ql_require!(!close(beta, 0.0), "division by zero in solve_splitting");
+                beta = 1.0 / beta;
+                out[j] = (r[j] - a * lower[j] * out[j - 1]) * beta;
+            }
+
+            for j in (1..=(size - 2)).rev() {
+                out[j] -= temp[j + 1] * out[j + 1];
+            }
+            out[0] -= temp[1] * out[1];
+        } else {
+            let rev = &self.reverse_index[..size];
+            let mut previous = rev[0];
+            let mut beta = a * diag[previous] + b;
+            ql_require!(!close(beta, 0.0), "division by zero in solve_splitting");
+            beta = 1.0 / beta;
+            out[previous] = r[previous] * beta;
+
+            for j in 1..size {
+                let current = rev[j];
+                let t_j = a * upper[previous] * beta;
+                temp[j] = t_j;
+                beta = b + a * (diag[current] - t_j * lower[current]);
+                ql_require!(!close(beta, 0.0), "division by zero in solve_splitting");
+                beta = 1.0 / beta;
+                out[current] = (r[current] - a * lower[current] * out[previous]) * beta;
+                previous = current;
+            }
+
+            for j in (1..=(size - 2)).rev() {
+                let ij = rev[j];
+                let ij1 = rev[j + 1];
+                out[ij] -= temp[j + 1] * out[ij1];
+            }
+            out[rev[0]] -= temp[1] * out[rev[1]];
         }
-        result[idx(0)] -= temp[1] * result[idx(1)];
-        Ok(result)
+        Ok(())
+    }
+
+    /// Computes `out = self * r` directly on slices.
+    pub fn apply_into_slice(&self, r: &[Real], out: &mut [Real]) -> Result<()> {
+        let size = self.mesher.layout().size();
+        ql_require!(r.len() == size, "inconsistent length of r");
+        ql_require!(out.len() == size, "inconsistent length of out");
+        let r = &r[..size];
+        let out = &mut out[..size];
+        let i0 = &self.i0[..size];
+        let i2 = &self.i2[..size];
+        let lower = &self.lower[..size];
+        let diag = &self.diag[..size];
+        let upper = &self.upper[..size];
+        for i in 0..size {
+            out[i] = r[i0[i]] * lower[i] + r[i] * diag[i] + r[i2[i]] * upper[i];
+        }
+        Ok(())
+    }
+
+    /// Accumulates `out += self * r` directly on slices.
+    pub fn apply_add_into_slice(&self, r: &[Real], out: &mut [Real]) -> Result<()> {
+        let size = self.mesher.layout().size();
+        ql_require!(r.len() == size, "inconsistent length of r");
+        ql_require!(out.len() == size, "inconsistent length of out");
+        let r = &r[..size];
+        let out = &mut out[..size];
+        let i0 = &self.i0[..size];
+        let i2 = &self.i2[..size];
+        let lower = &self.lower[..size];
+        let diag = &self.diag[..size];
+        let upper = &self.upper[..size];
+        for i in 0..size {
+            out[i] += r[i0[i]] * lower[i] + r[i] * diag[i] + r[i2[i]] * upper[i];
+        }
+        Ok(())
     }
 }
 
 impl FdmLinearOp for TripleBandLinearOp {
     fn apply(&self, r: &Array) -> Result<Array> {
         let size = self.mesher.layout().size();
-        ql_require!(r.len() == size, "inconsistent length of r");
-        let mut ret = Array::new(size);
-        for i in 0..size {
-            ret[i] =
-                r[self.i0[i]] * self.lower[i] + r[i] * self.diag[i] + r[self.i2[i]] * self.upper[i];
-        }
-        Ok(ret)
+        let mut out = vec![0.0_f64; size];
+        self.apply_into_slice(r.as_slice(), &mut out)?;
+        Ok(Array::from_vec(out))
+    }
+
+    fn apply_into(&self, r: &Array, out: &mut [Real]) -> Result<()> {
+        self.apply_into_slice(r.as_slice(), out)
     }
 
     fn to_matrix(&self) -> Result<SparseMatrix> {
@@ -423,14 +610,14 @@ pub fn second_derivative_op(
 pub struct NinePointLinearOp {
     d0: Size,
     d1: Size,
-    i00: Vec<Size>,
-    i10: Vec<Size>,
-    i20: Vec<Size>,
-    i01: Vec<Size>,
-    i21: Vec<Size>,
-    i02: Vec<Size>,
-    i12: Vec<Size>,
-    i22: Vec<Size>,
+    i00: Arc<[Size]>,
+    i10: Arc<[Size]>,
+    i20: Arc<[Size]>,
+    i01: Arc<[Size]>,
+    i21: Arc<[Size]>,
+    i02: Arc<[Size]>,
+    i12: Arc<[Size]>,
+    i22: Arc<[Size]>,
     a00: Vec<Real>,
     a10: Vec<Real>,
     a20: Vec<Real>,
@@ -485,14 +672,14 @@ impl NinePointLinearOp {
         Ok(Self {
             d0,
             d1,
-            i00,
-            i10,
-            i20,
-            i01,
-            i21,
-            i02,
-            i12,
-            i22,
+            i00: Arc::from(i00),
+            i10: Arc::from(i10),
+            i20: Arc::from(i20),
+            i01: Arc::from(i01),
+            i21: Arc::from(i21),
+            i02: Arc::from(i02),
+            i12: Arc::from(i12),
+            i22: Arc::from(i22),
             a00: vec![0.0; n],
             a10: vec![0.0; n],
             a20: vec![0.0; n],
@@ -525,29 +712,135 @@ impl NinePointLinearOp {
         }
         Ok(ret)
     }
-}
 
-impl FdmLinearOp for NinePointLinearOp {
-    fn apply(&self, u: &Array) -> Result<Array> {
+    /// Computes `out = self * u` directly on slices.
+    pub fn apply_into_slice(&self, u: &[Real], out: &mut [Real]) -> Result<()> {
         let n = self.mesher.layout().size();
         ql_require!(
             u.len() == n,
             "inconsistent length of u ({} vs {n})",
             u.len()
         );
-        let mut ret = Array::new(n);
+        ql_require!(
+            out.len() == n,
+            "inconsistent length of out ({} vs {n})",
+            out.len()
+        );
+        let u = &u[..n];
+        let out = &mut out[..n];
+        let (a00, a01, a02) = (&self.a00[..n], &self.a01[..n], &self.a02[..n]);
+        let (a10, a11, a12) = (&self.a10[..n], &self.a11[..n], &self.a12[..n]);
+        let (a20, a21, a22) = (&self.a20[..n], &self.a21[..n], &self.a22[..n]);
+        let (i00, i01, i02) = (&self.i00[..n], &self.i01[..n], &self.i02[..n]);
+        let (i10, i12) = (&self.i10[..n], &self.i12[..n]);
+        let (i20, i21, i22) = (&self.i20[..n], &self.i21[..n], &self.i22[..n]);
         for i in 0..n {
-            ret[i] = self.a00[i] * u[self.i00[i]]
-                + self.a01[i] * u[self.i01[i]]
-                + self.a02[i] * u[self.i02[i]]
-                + self.a10[i] * u[self.i10[i]]
-                + self.a11[i] * u[i]
-                + self.a12[i] * u[self.i12[i]]
-                + self.a20[i] * u[self.i20[i]]
-                + self.a21[i] * u[self.i21[i]]
-                + self.a22[i] * u[self.i22[i]];
+            out[i] = a00[i] * u[i00[i]]
+                + a01[i] * u[i01[i]]
+                + a02[i] * u[i02[i]]
+                + a10[i] * u[i10[i]]
+                + a11[i] * u[i]
+                + a12[i] * u[i12[i]]
+                + a20[i] * u[i20[i]]
+                + a21[i] * u[i21[i]]
+                + a22[i] * u[i22[i]];
         }
-        Ok(ret)
+        Ok(())
+    }
+
+    /// Accumulates `out += self * u` directly on slices.
+    pub fn apply_add_into_slice(&self, u: &[Real], out: &mut [Real]) -> Result<()> {
+        let n = self.mesher.layout().size();
+        ql_require!(
+            u.len() == n,
+            "inconsistent length of u ({} vs {n})",
+            u.len()
+        );
+        ql_require!(
+            out.len() == n,
+            "inconsistent length of out ({} vs {n})",
+            out.len()
+        );
+        let u = &u[..n];
+        let out = &mut out[..n];
+        let (a00, a01, a02) = (&self.a00[..n], &self.a01[..n], &self.a02[..n]);
+        let (a10, a11, a12) = (&self.a10[..n], &self.a11[..n], &self.a12[..n]);
+        let (a20, a21, a22) = (&self.a20[..n], &self.a21[..n], &self.a22[..n]);
+        let (i00, i01, i02) = (&self.i00[..n], &self.i01[..n], &self.i02[..n]);
+        let (i10, i12) = (&self.i10[..n], &self.i12[..n]);
+        let (i20, i21, i22) = (&self.i20[..n], &self.i21[..n], &self.i22[..n]);
+        for i in 0..n {
+            out[i] += a00[i] * u[i00[i]]
+                + a01[i] * u[i01[i]]
+                + a02[i] * u[i02[i]]
+                + a10[i] * u[i10[i]]
+                + a11[i] * u[i]
+                + a12[i] * u[i12[i]]
+                + a20[i] * u[i20[i]]
+                + a21[i] * u[i21[i]]
+                + a22[i] * u[i22[i]];
+        }
+        Ok(())
+    }
+
+    /// Accumulates `out += scale * (self * u)` directly on slices.
+    pub fn apply_add_scaled_into_slice(
+        &self,
+        u: &[Real],
+        scale: &[Real],
+        out: &mut [Real],
+    ) -> Result<()> {
+        let n = self.mesher.layout().size();
+        ql_require!(
+            u.len() == n,
+            "inconsistent length of u ({} vs {n})",
+            u.len()
+        );
+        ql_require!(
+            scale.len() == n,
+            "inconsistent length of scale ({} vs {n})",
+            scale.len()
+        );
+        ql_require!(
+            out.len() == n,
+            "inconsistent length of out ({} vs {n})",
+            out.len()
+        );
+        let u = &u[..n];
+        let scale = &scale[..n];
+        let out = &mut out[..n];
+        let (a00, a01, a02) = (&self.a00[..n], &self.a01[..n], &self.a02[..n]);
+        let (a10, a11, a12) = (&self.a10[..n], &self.a11[..n], &self.a12[..n]);
+        let (a20, a21, a22) = (&self.a20[..n], &self.a21[..n], &self.a22[..n]);
+        let (i00, i01, i02) = (&self.i00[..n], &self.i01[..n], &self.i02[..n]);
+        let (i10, i12) = (&self.i10[..n], &self.i12[..n]);
+        let (i20, i21, i22) = (&self.i20[..n], &self.i21[..n], &self.i22[..n]);
+        for i in 0..n {
+            out[i] += scale[i]
+                * (a00[i] * u[i00[i]]
+                    + a01[i] * u[i01[i]]
+                    + a02[i] * u[i02[i]]
+                    + a10[i] * u[i10[i]]
+                    + a11[i] * u[i]
+                    + a12[i] * u[i12[i]]
+                    + a20[i] * u[i20[i]]
+                    + a21[i] * u[i21[i]]
+                    + a22[i] * u[i22[i]]);
+        }
+        Ok(())
+    }
+}
+
+impl FdmLinearOp for NinePointLinearOp {
+    fn apply(&self, u: &Array) -> Result<Array> {
+        let n = self.mesher.layout().size();
+        let mut out = vec![0.0_f64; n];
+        self.apply_into_slice(u.as_slice(), &mut out)?;
+        Ok(Array::from_vec(out))
+    }
+
+    fn apply_into(&self, u: &Array, out: &mut [Real]) -> Result<()> {
+        self.apply_into_slice(u.as_slice(), out)
     }
 
     fn to_matrix(&self) -> Result<SparseMatrix> {

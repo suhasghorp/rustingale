@@ -119,7 +119,16 @@ fn jump_weights(
 
 impl FdmLinearOp for FdmExtOuJumpOp {
     fn apply(&self, u: &Array) -> Result<Array> {
-        Ok(&(&self.diffusive.apply(u)? + &self.decay.apply(u)?) + &self.apply_mixed(u)?)
+        let mut out = vec![0.0_f64; u.len()];
+        self.apply_into(u, &mut out)?;
+        Ok(Array::from_vec(out))
+    }
+
+    fn apply_into(&self, u: &Array, out: &mut [Real]) -> Result<()> {
+        let u_s = u.as_slice();
+        self.apply_mixed_into(u, out)?;
+        self.decay.apply_add_into_slice(u_s, out)?;
+        self.diffusive.apply_add_into(u, out)
     }
 
     fn to_matrix(&self) -> Result<SparseMatrix> {
@@ -142,6 +151,25 @@ impl FdmExtOuJumpOp {
         }
         matrix
     }
+
+    /// Accumulates `out += self.apply_mixed(r)` into `out`.
+    pub(super) fn apply_mixed_add_into(&self, r: &Array, out: &mut [Real]) -> Result<()> {
+        let n = self.decay.diag().len();
+        ql_require!(r.len() == n, "inconsistent array dimensions");
+        ql_require!(
+            out.len() == n,
+            "inconsistent output buffer length in apply_mixed_add_into"
+        );
+        let r_s = &r.as_slice()[..n];
+        for (i, dst) in out[..n].iter_mut().enumerate() {
+            let mut sum = 0.0;
+            for (j, weight) in self.jumps_from(i) {
+                sum += weight * r_s[j];
+            }
+            *dst += sum;
+        }
+        Ok(())
+    }
 }
 
 impl FdmLinearOpComposite for FdmExtOuJumpOp {
@@ -154,14 +182,27 @@ impl FdmLinearOpComposite for FdmExtOuJumpOp {
     }
 
     fn apply_mixed(&self, r: &Array) -> Result<Array> {
+        let mut out = vec![0.0_f64; r.len()];
+        self.apply_mixed_into(r, &mut out)?;
+        Ok(Array::from_vec(out))
+    }
+
+    fn apply_mixed_into(&self, r: &Array, out: &mut [Real]) -> Result<()> {
+        let n = self.decay.diag().len();
+        ql_require!(r.len() == n, "inconsistent array dimensions");
         ql_require!(
-            r.len() == self.decay.diag().len(),
-            "inconsistent array dimensions"
+            out.len() == n,
+            "inconsistent output buffer length in apply_mixed_into"
         );
-        Ok((0..r.len())
-            .map(|i| self.jumps_from(i).map(|(j, weight)| weight * r[j]).sum())
-            .collect::<Vec<Real>>()
-            .into())
+        let r_s = &r.as_slice()[..n];
+        for (i, dst) in out[..n].iter_mut().enumerate() {
+            let mut sum = 0.0;
+            for (j, weight) in self.jumps_from(i) {
+                sum += weight * r_s[j];
+            }
+            *dst = sum;
+        }
+        Ok(())
     }
 
     fn apply_direction(&self, direction: Size, r: &Array) -> Result<Array> {
@@ -172,11 +213,42 @@ impl FdmLinearOpComposite for FdmExtOuJumpOp {
         }
     }
 
+    fn apply_direction_into(&self, direction: Size, r: &Array, out: &mut [Real]) -> Result<()> {
+        match direction {
+            0 => self.diffusive.apply_direction_into(0, r, out),
+            1 => self.decay.apply_into_slice(r.as_slice(), out),
+            _ => {
+                out.fill(0.0);
+                Ok(())
+            }
+        }
+    }
+
     fn solve_splitting(&self, direction: Size, r: &Array, a: Real) -> Result<Array> {
         match direction {
             0 => self.diffusive.solve_splitting(0, r, a),
             1 => self.decay.solve_splitting(r, a, 1.0),
             _ => Ok(r.clone()),
+        }
+    }
+
+    fn solve_splitting_into(
+        &self,
+        direction: Size,
+        r: &Array,
+        a: Real,
+        out: &mut [Real],
+        temp: &mut Vec<Real>,
+    ) -> Result<()> {
+        match direction {
+            0 => self.diffusive.solve_splitting_into(0, r, a, out, temp),
+            1 => self
+                .decay
+                .solve_splitting_into(r.as_slice(), a, 1.0, out, temp),
+            _ => {
+                out.copy_from_slice(r.as_slice());
+                Ok(())
+            }
         }
     }
 

@@ -29,6 +29,7 @@ struct EquityPart {
     dx_map: TripleBandLinearOp,
     dxx_map: TripleBandLinearOp,
     map_t: TripleBandLinearOp,
+    drift_buf: Vec<Real>,
     dynamics: Arc<dyn OneFactorShortRateDynamics>,
     q_ts: Arc<dyn YieldTermStructure>,
 }
@@ -48,12 +49,14 @@ impl EquityPart {
                 variance_values[iter.index()] = 0.0;
             }
         }
+        let n = mesher.layout().size();
         Ok(Self {
             rates: mesher.locations(2),
             variance_values,
             dx_map: first_derivative_op(0, mesher)?,
             dxx_map: second_derivative_op(0, mesher)?.mult(&half_v)?,
             map_t: TripleBandLinearOp::new(0, Arc::clone(mesher))?,
+            drift_buf: vec![0.0; n],
             dynamics,
             q_ts,
         })
@@ -62,9 +65,14 @@ impl EquityPart {
     fn set_time(&mut self, t1: Time, t2: Time) -> Result<()> {
         let phi = average_phi(self.dynamics.as_ref(), t1, t2);
         let q = forward_rate(self.q_ts.as_ref(), t1, t2)?;
-        let drift = &(&self.rates + (phi - q)) - &self.variance_values;
+        let shift = phi - q;
+        let rates = self.rates.as_slice();
+        let vars = self.variance_values.as_slice();
+        for i in 0..self.drift_buf.len() {
+            self.drift_buf[i] = rates[i] + shift - vars[i];
+        }
         self.map_t
-            .axpyb(&drift, &self.dx_map, &self.dxx_map, &Array::new(0))
+            .axpyb_scaled(&self.drift_buf, &self.dx_map, &[], &self.dxx_map, &[])
     }
 }
 
@@ -141,9 +149,18 @@ impl FdmHestonHullWhiteOp {
 
 impl FdmLinearOp for FdmHestonHullWhiteOp {
     fn apply(&self, u: &Array) -> Result<Array> {
-        Ok(&(&(&self.dy_map.apply(u)? + &self.equity.map_t.apply(u)?)
-            + &self.hull_white_op.apply(u)?)
-            + &self.apply_mixed(u)?)
+        let mut out = vec![0.0_f64; u.len()];
+        self.apply_into(u, &mut out)?;
+        Ok(Array::from_vec(out))
+    }
+
+    fn apply_into(&self, u: &Array, out: &mut [Real]) -> Result<()> {
+        let u_s = u.as_slice();
+        self.dy_map.apply_into_slice(u_s, out)?;
+        self.equity.map_t.apply_add_into_slice(u_s, out)?;
+        self.hull_white_op.map().apply_add_into_slice(u_s, out)?;
+        self.heston_corr_map.apply_add_into_slice(u_s, out)?;
+        self.equity_ir_corr_map.apply_add_into_slice(u_s, out)
     }
 
     fn to_matrix(&self) -> Result<SparseMatrix> {
@@ -164,7 +181,15 @@ impl FdmLinearOpComposite for FdmHestonHullWhiteOp {
     }
 
     fn apply_mixed(&self, r: &Array) -> Result<Array> {
-        Ok(&self.heston_corr_map.apply(r)? + &self.equity_ir_corr_map.apply(r)?)
+        let mut out = vec![0.0_f64; r.len()];
+        self.apply_mixed_into(r, &mut out)?;
+        Ok(Array::from_vec(out))
+    }
+
+    fn apply_mixed_into(&self, r: &Array, out: &mut [Real]) -> Result<()> {
+        let r_s = r.as_slice();
+        self.heston_corr_map.apply_into_slice(r_s, out)?;
+        self.equity_ir_corr_map.apply_add_into_slice(r_s, out)
     }
 
     fn apply_direction(&self, direction: Size, r: &Array) -> Result<Array> {
@@ -176,11 +201,41 @@ impl FdmLinearOpComposite for FdmHestonHullWhiteOp {
         }
     }
 
+    fn apply_direction_into(&self, direction: Size, r: &Array, out: &mut [Real]) -> Result<()> {
+        match direction {
+            0 => self.equity.map_t.apply_into_slice(r.as_slice(), out),
+            1 => self.dy_map.apply_into_slice(r.as_slice(), out),
+            2 => self.hull_white_op.apply_into(r, out),
+            _ => Err(direction_too_large()),
+        }
+    }
+
     fn solve_splitting(&self, direction: Size, r: &Array, a: Real) -> Result<Array> {
         match direction {
             0 => self.equity.map_t.solve_splitting(r, a, 1.0),
             1 => self.dy_map.solve_splitting(r, a, 1.0),
             2 => self.hull_white_op.solve_splitting(2, r, a),
+            _ => Err(direction_too_large()),
+        }
+    }
+
+    fn solve_splitting_into(
+        &self,
+        direction: Size,
+        r: &Array,
+        a: Real,
+        out: &mut [Real],
+        temp: &mut Vec<Real>,
+    ) -> Result<()> {
+        match direction {
+            0 => self
+                .equity
+                .map_t
+                .solve_splitting_into(r.as_slice(), a, 1.0, out, temp),
+            1 => self
+                .dy_map
+                .solve_splitting_into(r.as_slice(), a, 1.0, out, temp),
+            2 => self.hull_white_op.solve_splitting_into(2, r, a, out, temp),
             _ => Err(direction_too_large()),
         }
     }

@@ -947,12 +947,59 @@ pub trait FdmScheme: Send + Sync {
     fn step(&mut self, a: &mut Array, t: Time) -> Result<()>;
 }
 
+/// Reusable scratch buffers for multi-stage ADI schemes.
+#[derive(Default)]
+struct AdiWorkspace {
+    y: Array,
+    y0: Array,
+    yt: Array,
+    rhs: Array,
+    tmp: Array,
+    tmp2: Array,
+    thomas_temp: Vec<Real>,
+}
+
+impl AdiWorkspace {
+    fn ensure_len(&mut self, n: Size) {
+        if self.y.len() != n {
+            self.y = Array::new(n);
+            self.y0 = Array::new(n);
+            self.yt = Array::new(n);
+            self.rhs = Array::new(n);
+            self.tmp = Array::new(n);
+            self.tmp2 = Array::new(n);
+            self.thomas_temp.resize(n, 0.0);
+        }
+    }
+}
+
+#[inline]
+fn add_scaled_into(base: &[Real], scale: Real, delta: &[Real], out: &mut [Real]) {
+    let n = out.len();
+    let base = &base[..n];
+    let delta = &delta[..n];
+    for k in 0..n {
+        out[k] = base[k] + scale * delta[k];
+    }
+}
+
+#[inline]
+fn sub_into(lhs: &[Real], rhs: &[Real], out: &mut [Real]) {
+    let n = out.len();
+    let lhs = &lhs[..n];
+    let rhs = &rhs[..n];
+    for k in 0..n {
+        out[k] = lhs[k] - rhs[k];
+    }
+}
+
 /// Douglas ADI splitting scheme (`QuantLib::DouglasScheme`).
 pub struct DouglasScheme {
     dt: Time,
     theta: Real,
     map: FdmLinearOpHandle,
     bc_set: FdmBoundaryConditionSet,
+    ws: AdiWorkspace,
 }
 
 impl std::fmt::Debug for DouglasScheme {
@@ -976,6 +1023,7 @@ impl DouglasScheme {
             theta,
             map: map.into(),
             bc_set,
+            ws: AdiWorkspace::default(),
         }
     }
 }
@@ -987,30 +1035,41 @@ impl FdmScheme for DouglasScheme {
 
     fn step(&mut self, a: &mut Array, t: Time) -> Result<()> {
         ql_require!(t - self.dt > -1e-8, "step towards negative time given");
+        let n = a.len();
+        self.ws.ensure_len(n);
         let mut map = self.map.write()?;
         let t_prev = (t - self.dt).max(0.0);
         map.set_time(t_prev, t)?;
         self.bc_set.set_time(t_prev);
         self.bc_set.apply_before_applying(map.as_mut())?;
-        let applied = map.apply(a)?;
-        let n = a.len();
-        let mut y = Array::new(n);
-        for k in 0..n {
-            y[k] = a[k] + self.dt * applied[k];
-        }
-        self.bc_set.apply_after_applying(&mut y)?;
+        map.apply_into(a, self.ws.tmp.as_mut_slice())?;
+        add_scaled_into(
+            a.as_slice(),
+            self.dt,
+            self.ws.tmp.as_slice(),
+            self.ws.y.as_mut_slice(),
+        );
+        self.bc_set.apply_after_applying(&mut self.ws.y)?;
         let n_dirs = map.size();
         let factor = self.theta * self.dt;
-        let mut rhs = Array::new(n);
         for i in 0..n_dirs {
-            let dir_a = map.apply_direction(i, a)?;
-            for k in 0..n {
-                rhs[k] = y[k] - factor * dir_a[k];
-            }
-            y = map.solve_splitting(i, &rhs, -factor)?;
+            map.apply_direction_into(i, a, self.ws.tmp.as_mut_slice())?;
+            add_scaled_into(
+                self.ws.y.as_slice(),
+                -factor,
+                self.ws.tmp.as_slice(),
+                self.ws.rhs.as_mut_slice(),
+            );
+            map.solve_splitting_into(
+                i,
+                &self.ws.rhs,
+                -factor,
+                self.ws.y.as_mut_slice(),
+                &mut self.ws.thomas_temp,
+            )?;
         }
-        self.bc_set.apply_after_solving(&mut y)?;
-        *a = y;
+        self.bc_set.apply_after_solving(&mut self.ws.y)?;
+        std::mem::swap(a, &mut self.ws.y);
         Ok(())
     }
 }
@@ -1022,6 +1081,7 @@ pub struct CraigSneydScheme {
     mu: Real,
     map: FdmLinearOpHandle,
     bc_set: FdmBoundaryConditionSet,
+    ws: AdiWorkspace,
 }
 
 impl std::fmt::Debug for CraigSneydScheme {
@@ -1048,6 +1108,7 @@ impl CraigSneydScheme {
             mu,
             map: map.into(),
             bc_set,
+            ws: AdiWorkspace::default(),
         }
     }
 }
@@ -1059,52 +1120,79 @@ impl FdmScheme for CraigSneydScheme {
 
     fn step(&mut self, a: &mut Array, t: Time) -> Result<()> {
         ql_require!(t - self.dt > -1e-8, "step towards negative time given");
+        let n = a.len();
+        self.ws.ensure_len(n);
         let mut map = self.map.write()?;
         let t_prev = (t - self.dt).max(0.0);
         map.set_time(t_prev, t)?;
         self.bc_set.set_time(t_prev);
         self.bc_set.apply_before_applying(map.as_mut())?;
-        let applied = map.apply(a)?;
-        let n = a.len();
-        let mut y = Array::new(n);
-        for k in 0..n {
-            y[k] = a[k] + self.dt * applied[k];
-        }
-        self.bc_set.apply_after_applying(&mut y)?;
-        let y0 = y.clone();
+        map.apply_into(a, self.ws.tmp.as_mut_slice())?;
+        add_scaled_into(
+            a.as_slice(),
+            self.dt,
+            self.ws.tmp.as_slice(),
+            self.ws.y.as_mut_slice(),
+        );
+        self.bc_set.apply_after_applying(&mut self.ws.y)?;
+        self.ws
+            .y0
+            .as_mut_slice()
+            .copy_from_slice(self.ws.y.as_slice());
 
         let n_dirs = map.size();
         let factor = self.theta * self.dt;
-        let mut rhs = Array::new(n);
         for i in 0..n_dirs {
-            let dir_a = map.apply_direction(i, a)?;
-            for k in 0..n {
-                rhs[k] = y[k] - factor * dir_a[k];
-            }
-            y = map.solve_splitting(i, &rhs, -factor)?;
+            map.apply_direction_into(i, a, self.ws.tmp.as_mut_slice())?;
+            add_scaled_into(
+                self.ws.y.as_slice(),
+                -factor,
+                self.ws.tmp.as_slice(),
+                self.ws.rhs.as_mut_slice(),
+            );
+            map.solve_splitting_into(
+                i,
+                &self.ws.rhs,
+                -factor,
+                self.ws.y.as_mut_slice(),
+                &mut self.ws.thomas_temp,
+            )?;
         }
 
         self.bc_set.apply_before_applying(map.as_mut())?;
-        for k in 0..n {
-            rhs[k] = y[k] - a[k];
-        }
-        let mixed = map.apply_mixed(&rhs)?;
+        sub_into(
+            self.ws.y.as_slice(),
+            a.as_slice(),
+            self.ws.rhs.as_mut_slice(),
+        );
+        map.apply_mixed_into(&self.ws.rhs, self.ws.tmp.as_mut_slice())?;
         let mu_dt = self.mu * self.dt;
-        let mut yt = Array::new(n);
-        for k in 0..n {
-            yt[k] = y0[k] + mu_dt * mixed[k];
-        }
-        self.bc_set.apply_after_applying(&mut yt)?;
+        add_scaled_into(
+            self.ws.y0.as_slice(),
+            mu_dt,
+            self.ws.tmp.as_slice(),
+            self.ws.yt.as_mut_slice(),
+        );
+        self.bc_set.apply_after_applying(&mut self.ws.yt)?;
 
         for i in 0..n_dirs {
-            let dir_a = map.apply_direction(i, a)?;
-            for k in 0..n {
-                rhs[k] = yt[k] - factor * dir_a[k];
-            }
-            yt = map.solve_splitting(i, &rhs, -factor)?;
+            map.apply_direction_into(i, a, self.ws.tmp.as_mut_slice())?;
+            add_scaled_into(
+                self.ws.yt.as_slice(),
+                -factor,
+                self.ws.tmp.as_slice(),
+                self.ws.rhs.as_mut_slice(),
+            );
+            map.solve_splitting_into(
+                i,
+                &self.ws.rhs,
+                -factor,
+                self.ws.yt.as_mut_slice(),
+                &mut self.ws.thomas_temp,
+            )?;
         }
-        self.bc_set.apply_after_solving(&mut yt)?;
-        *a = yt;
+        self.bc_set.apply_after_solving(&mut self.ws.yt)?;
+        std::mem::swap(a, &mut self.ws.yt);
         Ok(())
     }
 }
@@ -1116,6 +1204,7 @@ pub struct ModifiedCraigSneydScheme {
     mu: Real,
     map: FdmLinearOpHandle,
     bc_set: FdmBoundaryConditionSet,
+    ws: AdiWorkspace,
 }
 
 impl std::fmt::Debug for ModifiedCraigSneydScheme {
@@ -1142,6 +1231,7 @@ impl ModifiedCraigSneydScheme {
             mu,
             map: map.into(),
             bc_set,
+            ws: AdiWorkspace::default(),
         }
     }
 }
@@ -1153,54 +1243,84 @@ impl FdmScheme for ModifiedCraigSneydScheme {
 
     fn step(&mut self, a: &mut Array, t: Time) -> Result<()> {
         ql_require!(t - self.dt > -1e-8, "step towards negative time given");
+        let n = a.len();
+        self.ws.ensure_len(n);
         let mut map = self.map.write()?;
         let t_prev = (t - self.dt).max(0.0);
         map.set_time(t_prev, t)?;
         self.bc_set.set_time(t_prev);
         self.bc_set.apply_before_applying(map.as_mut())?;
-        let applied = map.apply(a)?;
-        let n = a.len();
-        let mut y = Array::new(n);
-        for k in 0..n {
-            y[k] = a[k] + self.dt * applied[k];
-        }
-        self.bc_set.apply_after_applying(&mut y)?;
-        let y0 = y.clone();
+        map.apply_into(a, self.ws.tmp.as_mut_slice())?;
+        add_scaled_into(
+            a.as_slice(),
+            self.dt,
+            self.ws.tmp.as_slice(),
+            self.ws.y.as_mut_slice(),
+        );
+        self.bc_set.apply_after_applying(&mut self.ws.y)?;
+        self.ws
+            .y0
+            .as_mut_slice()
+            .copy_from_slice(self.ws.y.as_slice());
 
         let n_dirs = map.size();
         let factor = self.theta * self.dt;
-        let mut rhs = Array::new(n);
         for i in 0..n_dirs {
-            let dir_a = map.apply_direction(i, a)?;
-            for k in 0..n {
-                rhs[k] = y[k] - factor * dir_a[k];
-            }
-            y = map.solve_splitting(i, &rhs, -factor)?;
+            map.apply_direction_into(i, a, self.ws.tmp.as_mut_slice())?;
+            add_scaled_into(
+                self.ws.y.as_slice(),
+                -factor,
+                self.ws.tmp.as_slice(),
+                self.ws.rhs.as_mut_slice(),
+            );
+            map.solve_splitting_into(
+                i,
+                &self.ws.rhs,
+                -factor,
+                self.ws.y.as_mut_slice(),
+                &mut self.ws.thomas_temp,
+            )?;
         }
 
         self.bc_set.apply_before_applying(map.as_mut())?;
-        for k in 0..n {
-            rhs[k] = y[k] - a[k];
-        }
-        let mixed = map.apply_mixed(&rhs)?;
-        let full = map.apply(&rhs)?;
+        sub_into(
+            self.ws.y.as_slice(),
+            a.as_slice(),
+            self.ws.rhs.as_mut_slice(),
+        );
+        map.apply_mixed_into(&self.ws.rhs, self.ws.tmp.as_mut_slice())?;
+        map.apply_into(&self.ws.rhs, self.ws.tmp2.as_mut_slice())?;
         let mu_dt = self.mu * self.dt;
         let rem_dt = (0.5 - self.mu) * self.dt;
-        let mut yt = Array::new(n);
-        for k in 0..n {
-            yt[k] = y0[k] + mu_dt * mixed[k] + rem_dt * full[k];
+        {
+            let y0 = &self.ws.y0.as_slice()[..n];
+            let mixed = &self.ws.tmp.as_slice()[..n];
+            let full = &self.ws.tmp2.as_slice()[..n];
+            let yt = &mut self.ws.yt.as_mut_slice()[..n];
+            for k in 0..n {
+                yt[k] = y0[k] + mu_dt * mixed[k] + rem_dt * full[k];
+            }
         }
-        self.bc_set.apply_after_applying(&mut yt)?;
+        self.bc_set.apply_after_applying(&mut self.ws.yt)?;
 
         for i in 0..n_dirs {
-            let dir_a = map.apply_direction(i, a)?;
-            for k in 0..n {
-                rhs[k] = yt[k] - factor * dir_a[k];
-            }
-            yt = map.solve_splitting(i, &rhs, -factor)?;
+            map.apply_direction_into(i, a, self.ws.tmp.as_mut_slice())?;
+            add_scaled_into(
+                self.ws.yt.as_slice(),
+                -factor,
+                self.ws.tmp.as_slice(),
+                self.ws.rhs.as_mut_slice(),
+            );
+            map.solve_splitting_into(
+                i,
+                &self.ws.rhs,
+                -factor,
+                self.ws.yt.as_mut_slice(),
+                &mut self.ws.thomas_temp,
+            )?;
         }
-        self.bc_set.apply_after_solving(&mut yt)?;
-        *a = yt;
+        self.bc_set.apply_after_solving(&mut self.ws.yt)?;
+        std::mem::swap(a, &mut self.ws.yt);
         Ok(())
     }
 }
@@ -1212,6 +1332,7 @@ pub struct HundsdorferScheme {
     mu: Real,
     map: FdmLinearOpHandle,
     bc_set: FdmBoundaryConditionSet,
+    ws: AdiWorkspace,
 }
 
 impl std::fmt::Debug for HundsdorferScheme {
@@ -1238,6 +1359,7 @@ impl HundsdorferScheme {
             mu,
             map: map.into(),
             bc_set,
+            ws: AdiWorkspace::default(),
         }
     }
 }
@@ -1249,52 +1371,79 @@ impl FdmScheme for HundsdorferScheme {
 
     fn step(&mut self, a: &mut Array, t: Time) -> Result<()> {
         ql_require!(t - self.dt > -1e-8, "step towards negative time given");
+        let n = a.len();
+        self.ws.ensure_len(n);
         let mut map = self.map.write()?;
         let t_prev = (t - self.dt).max(0.0);
         map.set_time(t_prev, t)?;
         self.bc_set.set_time(t_prev);
         self.bc_set.apply_before_applying(map.as_mut())?;
-        let applied = map.apply(a)?;
-        let n = a.len();
-        let mut y = Array::new(n);
-        for k in 0..n {
-            y[k] = a[k] + self.dt * applied[k];
-        }
-        self.bc_set.apply_after_applying(&mut y)?;
-        let y0 = y.clone();
+        map.apply_into(a, self.ws.tmp.as_mut_slice())?;
+        add_scaled_into(
+            a.as_slice(),
+            self.dt,
+            self.ws.tmp.as_slice(),
+            self.ws.y.as_mut_slice(),
+        );
+        self.bc_set.apply_after_applying(&mut self.ws.y)?;
+        self.ws
+            .y0
+            .as_mut_slice()
+            .copy_from_slice(self.ws.y.as_slice());
 
         let n_dirs = map.size();
         let factor = self.theta * self.dt;
-        let mut rhs = Array::new(n);
         for i in 0..n_dirs {
-            let dir_a = map.apply_direction(i, a)?;
-            for k in 0..n {
-                rhs[k] = y[k] - factor * dir_a[k];
-            }
-            y = map.solve_splitting(i, &rhs, -factor)?;
+            map.apply_direction_into(i, a, self.ws.tmp.as_mut_slice())?;
+            add_scaled_into(
+                self.ws.y.as_slice(),
+                -factor,
+                self.ws.tmp.as_slice(),
+                self.ws.rhs.as_mut_slice(),
+            );
+            map.solve_splitting_into(
+                i,
+                &self.ws.rhs,
+                -factor,
+                self.ws.y.as_mut_slice(),
+                &mut self.ws.thomas_temp,
+            )?;
         }
 
         self.bc_set.apply_before_applying(map.as_mut())?;
-        for k in 0..n {
-            rhs[k] = y[k] - a[k];
-        }
-        let full = map.apply(&rhs)?;
+        sub_into(
+            self.ws.y.as_slice(),
+            a.as_slice(),
+            self.ws.rhs.as_mut_slice(),
+        );
+        map.apply_into(&self.ws.rhs, self.ws.tmp.as_mut_slice())?;
         let mu_dt = self.mu * self.dt;
-        let mut yt = Array::new(n);
-        for k in 0..n {
-            yt[k] = y0[k] + mu_dt * full[k];
-        }
-        self.bc_set.apply_after_applying(&mut yt)?;
+        add_scaled_into(
+            self.ws.y0.as_slice(),
+            mu_dt,
+            self.ws.tmp.as_slice(),
+            self.ws.yt.as_mut_slice(),
+        );
+        self.bc_set.apply_after_applying(&mut self.ws.yt)?;
 
         for i in 0..n_dirs {
-            let dir_y = map.apply_direction(i, &y)?;
-            for k in 0..n {
-                rhs[k] = yt[k] - factor * dir_y[k];
-            }
-            yt = map.solve_splitting(i, &rhs, -factor)?;
+            map.apply_direction_into(i, &self.ws.y, self.ws.tmp.as_mut_slice())?;
+            add_scaled_into(
+                self.ws.yt.as_slice(),
+                -factor,
+                self.ws.tmp.as_slice(),
+                self.ws.rhs.as_mut_slice(),
+            );
+            map.solve_splitting_into(
+                i,
+                &self.ws.rhs,
+                -factor,
+                self.ws.yt.as_mut_slice(),
+                &mut self.ws.thomas_temp,
+            )?;
         }
-        self.bc_set.apply_after_solving(&mut yt)?;
-        *a = yt;
+        self.bc_set.apply_after_solving(&mut self.ws.yt)?;
+        std::mem::swap(a, &mut self.ws.yt);
         Ok(())
     }
 }

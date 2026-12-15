@@ -285,6 +285,32 @@ impl Volatility {
             )),
         }
     }
+
+    pub(super) fn fill_variances(&self, t1: Time, t2: Time, out: &mut Vec<Real>) -> Result<()> {
+        match self {
+            Self::Local {
+                local_vol,
+                x,
+                illegal_local_vol_overwrite,
+            } => {
+                let t = Real::midpoint(t1, t2);
+                out.clear();
+                out.reserve(x.len());
+                for &xi in x {
+                    let vol = local_vol
+                        .local_vol_time(t, xi, true)
+                        .or_else(|e| illegal_local_vol_overwrite.ok_or(e))?;
+                    out.push(vol * vol);
+                }
+                Ok(())
+            }
+            Self::Black { vol_ts, strike } => {
+                out.resize(1, 0.0);
+                out[0] = vol_ts.black_forward_variance_time(t1, t2, *strike, false)? / (t2 - t1);
+                Ok(())
+            }
+        }
+    }
 }
 
 /// Backward Black-Scholes operator in `ln S` (`QuantLib::FdmBlackScholesOp`).
@@ -292,7 +318,6 @@ impl Volatility {
 /// With a quanto helper the drift is lowered by its adjustment.
 #[derive(Clone)]
 pub struct FdmBlackScholesOp {
-    mesher: Arc<dyn FdmMesher>,
     r_ts: Arc<dyn YieldTermStructure>,
     q_ts: Arc<dyn YieldTermStructure>,
     volatility: Volatility,
@@ -301,6 +326,9 @@ pub struct FdmBlackScholesOp {
     map_t: TripleBandLinearOp,
     direction: Size,
     quanto_helper: Option<Arc<FdmQuantoHelper>>,
+    v_buf: Vec<Real>,
+    half_v_buf: Vec<Real>,
+    drift_buf: Vec<Real>,
 }
 
 impl std::fmt::Debug for FdmBlackScholesOp {
@@ -360,8 +388,11 @@ impl FdmBlackScholesOp {
         volatility: Volatility,
         direction: Size,
     ) -> Result<Self> {
+        let buf_cap = match &volatility {
+            Volatility::Black { .. } => 1,
+            Volatility::Local { x, .. } => x.len(),
+        };
         Ok(Self {
-            mesher: Arc::clone(mesher),
             r_ts: Arc::clone(process.risk_free_rate()),
             q_ts: Arc::clone(process.dividend_yield()),
             volatility,
@@ -370,6 +401,9 @@ impl FdmBlackScholesOp {
             map_t: TripleBandLinearOp::new(direction, Arc::clone(mesher))?,
             direction,
             quanto_helper: None,
+            v_buf: Vec::with_capacity(buf_cap),
+            half_v_buf: Vec::with_capacity(buf_cap),
+            drift_buf: Vec::with_capacity(buf_cap),
         })
     }
 
@@ -386,6 +420,10 @@ impl FdmLinearOp for FdmBlackScholesOp {
         self.map_t.apply(u)
     }
 
+    fn apply_into(&self, u: &Array, out: &mut [Real]) -> Result<()> {
+        self.map_t.apply_into_slice(u.as_slice(), out)
+    }
+
     fn to_matrix(&self) -> Result<SparseMatrix> {
         self.map_t.to_matrix()
     }
@@ -399,27 +437,39 @@ impl FdmLinearOpComposite for FdmBlackScholesOp {
     fn set_time(&mut self, t1: Time, t2: Time) -> Result<()> {
         let r = forward_rate(self.r_ts.as_ref(), t1, t2)?;
         let q = forward_rate(self.q_ts.as_ref(), t1, t2)?;
-        let v = self.volatility.variances(t1, t2)?;
-        let half_v = 0.5 * &v;
-        let mut drift = (r - q) - &half_v;
-        if let Some(helper) = &self.quanto_helper {
-            drift = &drift - &helper.quanto_adjustments(&v.sqrt(), t1, t2)?;
+        self.volatility.fill_variances(t1, t2, &mut self.v_buf)?;
+        let len = self.v_buf.len();
+        self.half_v_buf.resize(len, 0.0);
+        self.drift_buf.resize(len, 0.0);
+        let rq = r - q;
+        for i in 0..len {
+            let hv = 0.5 * self.v_buf[i];
+            self.half_v_buf[i] = hv;
+            self.drift_buf[i] = rq - hv;
         }
-        let diffusion = if half_v.len() == 1 {
-            Array::from_elem(self.mesher.layout().size(), half_v[0])
-        } else {
-            half_v
-        };
-        self.map_t.axpyb(
-            &drift,
+        if let Some(helper) = &self.quanto_helper {
+            let v_sqrt: Array = self.v_buf.iter().map(|&v| v.sqrt()).collect();
+            let adj = helper.quanto_adjustments(&v_sqrt, t1, t2)?;
+            for (d, &a) in self.drift_buf.iter_mut().zip(adj.iter()) {
+                *d -= a;
+            }
+        }
+        self.map_t.axpyb_scaled(
+            &self.drift_buf,
             &self.dx_map,
-            &self.dxx_map.mult(&diffusion)?,
-            &Array::from_elem(1, -r),
+            &self.half_v_buf,
+            &self.dxx_map,
+            &[-r],
         )
     }
 
     fn apply_mixed(&self, r: &Array) -> Result<Array> {
         Ok(Array::new(r.len()))
+    }
+
+    fn apply_mixed_into(&self, _r: &Array, out: &mut [Real]) -> Result<()> {
+        out.fill(0.0);
+        Ok(())
     }
 
     fn apply_direction(&self, direction: Size, r: &Array) -> Result<Array> {
@@ -430,11 +480,37 @@ impl FdmLinearOpComposite for FdmBlackScholesOp {
         }
     }
 
+    fn apply_direction_into(&self, direction: Size, r: &Array, out: &mut [Real]) -> Result<()> {
+        if direction == self.direction {
+            self.map_t.apply_into_slice(r.as_slice(), out)
+        } else {
+            out.fill(0.0);
+            Ok(())
+        }
+    }
+
     fn solve_splitting(&self, direction: Size, r: &Array, dt: Real) -> Result<Array> {
         if direction == self.direction {
             self.map_t.solve_splitting(r, dt, 1.0)
         } else {
             Ok(r.clone())
+        }
+    }
+
+    fn solve_splitting_into(
+        &self,
+        direction: Size,
+        r: &Array,
+        dt: Real,
+        out: &mut [Real],
+        temp: &mut Vec<Real>,
+    ) -> Result<()> {
+        if direction == self.direction {
+            self.map_t
+                .solve_splitting_into(r.as_slice(), dt, 1.0, out, temp)
+        } else {
+            out.copy_from_slice(r.as_slice());
+            Ok(())
         }
     }
 

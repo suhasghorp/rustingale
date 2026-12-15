@@ -22,6 +22,7 @@ pub struct FdmHullWhiteOp {
     x: Array,
     dz_map: TripleBandLinearOp,
     map_t: TripleBandLinearOp,
+    diag_buf: Vec<Real>,
     dynamics: Arc<dyn OneFactorShortRateDynamics>,
 }
 
@@ -55,6 +56,7 @@ impl FdmHullWhiteOp {
             x,
             dz_map,
             map_t: TripleBandLinearOp::new(direction, Arc::clone(mesher))?,
+            diag_buf: vec![0.0; mesher.layout().size()],
             dynamics: model.dynamics()?,
         })
     }
@@ -75,6 +77,10 @@ impl FdmLinearOp for FdmHullWhiteOp {
         self.map_t.apply(u)
     }
 
+    fn apply_into(&self, u: &Array, out: &mut [Real]) -> Result<()> {
+        self.map_t.apply_into_slice(u.as_slice(), out)
+    }
+
     fn to_matrix(&self) -> Result<SparseMatrix> {
         self.map_t.to_matrix()
     }
@@ -87,16 +93,21 @@ impl FdmLinearOpComposite for FdmHullWhiteOp {
 
     fn set_time(&mut self, t1: Time, t2: Time) -> Result<()> {
         let phi = average_phi(self.dynamics.as_ref(), t1, t2);
-        self.map_t.axpyb(
-            &Array::new(0),
-            &self.dz_map,
-            &self.dz_map,
-            &(-(&self.x + phi)),
-        )
+        let x = self.x.as_slice();
+        for (dst, &xi) in self.diag_buf.iter_mut().zip(x.iter()) {
+            *dst = -(xi + phi);
+        }
+        self.map_t
+            .axpyb_scaled(&[], &self.dz_map, &[], &self.dz_map, &self.diag_buf)
     }
 
     fn apply_mixed(&self, r: &Array) -> Result<Array> {
         Ok(Array::new(r.len()))
+    }
+
+    fn apply_mixed_into(&self, _r: &Array, out: &mut [Real]) -> Result<()> {
+        out.fill(0.0);
+        Ok(())
     }
 
     fn apply_direction(&self, direction: Size, r: &Array) -> Result<Array> {
@@ -107,6 +118,15 @@ impl FdmLinearOpComposite for FdmHullWhiteOp {
         }
     }
 
+    fn apply_direction_into(&self, direction: Size, r: &Array, out: &mut [Real]) -> Result<()> {
+        if direction == self.direction {
+            self.map_t.apply_into_slice(r.as_slice(), out)
+        } else {
+            out.fill(0.0);
+            Ok(())
+        }
+    }
+
     /// Identity in other directions (C++ returns zeros there, which would wipe the
     /// solution if a scheme ever split along them).
     fn solve_splitting(&self, direction: Size, r: &Array, dt: Real) -> Result<Array> {
@@ -114,6 +134,23 @@ impl FdmLinearOpComposite for FdmHullWhiteOp {
             self.map_t.solve_splitting(r, dt, 1.0)
         } else {
             Ok(r.clone())
+        }
+    }
+
+    fn solve_splitting_into(
+        &self,
+        direction: Size,
+        r: &Array,
+        dt: Real,
+        out: &mut [Real],
+        temp: &mut Vec<Real>,
+    ) -> Result<()> {
+        if direction == self.direction {
+            self.map_t
+                .solve_splitting_into(r.as_slice(), dt, 1.0, out, temp)
+        } else {
+            out.copy_from_slice(r.as_slice());
+            Ok(())
         }
     }
 

@@ -58,7 +58,15 @@ impl FdmKlugeExtOuOp {
 
 impl FdmLinearOp for FdmKlugeExtOuOp {
     fn apply(&self, u: &Array) -> Result<Array> {
-        Ok(&(&self.fuel.apply(u)? + &self.power.apply(u)?) + &self.correlation.apply(u)?)
+        let mut out = vec![0.0_f64; u.len()];
+        self.apply_into(u, &mut out)?;
+        Ok(Array::from_vec(out))
+    }
+
+    fn apply_into(&self, u: &Array, out: &mut [Real]) -> Result<()> {
+        self.power.apply_into(u, out)?;
+        self.fuel.apply_add_into(u, out)?;
+        self.correlation.apply_add_into_slice(u.as_slice(), out)
     }
 
     fn to_matrix(&self) -> Result<SparseMatrix> {
@@ -80,7 +88,14 @@ impl FdmLinearOpComposite for FdmKlugeExtOuOp {
     }
 
     fn apply_mixed(&self, r: &Array) -> Result<Array> {
-        Ok(&self.correlation.apply(r)? + &self.power.apply_mixed(r)?)
+        let mut out = vec![0.0_f64; r.len()];
+        self.apply_mixed_into(r, &mut out)?;
+        Ok(Array::from_vec(out))
+    }
+
+    fn apply_mixed_into(&self, r: &Array, out: &mut [Real]) -> Result<()> {
+        self.correlation.apply_into_slice(r.as_slice(), out)?;
+        self.power.apply_mixed_add_into(r, out)
     }
 
     fn apply_direction(&self, direction: Size, r: &Array) -> Result<Array> {
@@ -91,11 +106,34 @@ impl FdmLinearOpComposite for FdmKlugeExtOuOp {
         }
     }
 
+    fn apply_direction_into(&self, direction: Size, r: &Array, out: &mut [Real]) -> Result<()> {
+        if direction == 2 {
+            self.fuel.apply_direction_into(direction, r, out)
+        } else {
+            self.power.apply_direction_into(direction, r, out)
+        }
+    }
+
     fn solve_splitting(&self, direction: Size, r: &Array, a: Real) -> Result<Array> {
         if direction == 2 {
             self.fuel.solve_splitting(direction, r, a)
         } else {
             self.power.solve_splitting(direction, r, a)
+        }
+    }
+
+    fn solve_splitting_into(
+        &self,
+        direction: Size,
+        r: &Array,
+        a: Real,
+        out: &mut [Real],
+        temp: &mut Vec<Real>,
+    ) -> Result<()> {
+        if direction == 2 {
+            self.fuel.solve_splitting_into(direction, r, a, out, temp)
+        } else {
+            self.power.solve_splitting_into(direction, r, a, out, temp)
         }
     }
 
