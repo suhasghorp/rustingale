@@ -1,0 +1,913 @@
+{
+  "build_black_vol_surface": {
+    "dividend_yield_decimal": 0.015,
+    "evaluation_date": "2026-06-15",
+    "expiry_dates": [
+      "2026-09-15",
+      "2026-12-15",
+      "2027-06-15",
+      "2027-12-15",
+      "2028-06-15"
+    ],
+    "queries": [
+      {
+        "expiry_date": "2027-06-15",
+        "strike": 90.0
+      },
+      {
+        "expiry_date": "2027-06-15",
+        "strike": 100.0
+      },
+      {
+        "expiry_date": "2027-06-15",
+        "strike": 110.0
+      }
+    ],
+    "rate_decimal": 0.045,
+    "spot": 100.0,
+    "strikes": [
+      80.0,
+      85.0,
+      90.0,
+      95.0,
+      100.0,
+      105.0,
+      110.0,
+      115.0,
+      120.0
+    ],
+    "vol_matrix": [
+      [
+        0.248947,
+        0.243908,
+        0.23699,
+        0.232931,
+        0.230419
+      ],
+      [
+        0.234977,
+        0.231356,
+        0.226919,
+        0.224725,
+        0.223556
+      ],
+      [
+        0.220762,
+        0.218779,
+        0.217087,
+        0.216823,
+        0.216994
+      ],
+      [
+        0.206228,
+        0.206185,
+        0.207517,
+        0.209226,
+        0.210721
+      ],
+      [
+        0.191425,
+        0.193679,
+        0.19826,
+        0.201946,
+        0.204733
+      ],
+      [
+        0.176808,
+        0.181553,
+        0.189405,
+        0.195004,
+        0.199028
+      ],
+      [
+        0.163751,
+        0.170384,
+        0.181078,
+        0.188432,
+        0.19361
+      ],
+      [
+        0.154292,
+        0.160993,
+        0.17344,
+        0.182269,
+        0.188486
+      ],
+      [
+        0.149138,
+        0.154091,
+        0.166673,
+        0.176561,
+        0.183667
+      ]
+    ]
+  },
+  "calibrate_andreasen_huge_surface": {
+    "calibration_type": "call",
+    "dividend_yield_decimal": 0.015,
+    "evaluation_date": "2026-06-15",
+    "interpolation_type": "cubic_spline",
+    "n_grid_points": 80,
+    "queries": [
+      {
+        "expiry_date": "2027-06-15",
+        "strike": 90.0
+      },
+      {
+        "expiry_date": "2027-06-15",
+        "strike": 100.0
+      },
+      {
+        "expiry_date": "2027-06-15",
+        "strike": 110.0
+      }
+    ],
+    "quotes": [
+      {
+        "expiry_date": "2026-09-15",
+        "option_type": "call",
+        "strike": 80.0,
+        "vol_decimal": 0.248947
+      },
+      {
+        "expiry_date": "2026-09-15",
+        "option_type": "call",
+        "strike": 85.0,
+        "vol_decimal": 0.234977
+      },
+      {
+        "expiry_date": "2026-09-15",
+        "option_type": "call",
+        "strike": 90.0,
+        "vol_decimal": 0.220762
+      },
+      {
+        "expiry_date": "2026-09-15",
+        "option_type": "call",
+        "strike": 95.0,
+        "vol_decimal": 0.206228
+      },
+      {
+        "expiry_date": "2026-09-15",
+        "option_type": "call",
+        "strike": 100.0,
+        "vol_decimal": 0.191425
+      },
+      {
+        "expiry_date": "2026-09-15",
+        "option_type": "call",
+        "strike": 105.0,
+        "vol_decimal": 0.176808
+      },
+      {
+        "expiry_date": "2026-09-15",
+        "option_type": "call",
+        "strike": 110.0,
+        "vol_decimal": 0.163751
+      },
+      {
+        "expiry_date": "2026-09-15",
+        "option_type": "call",
+        "strike": 115.0,
+        "vol_decimal": 0.154292
+      },
+      {
+        "expiry_date": "2026-09-15",
+        "option_type": "call",
+        "strike": 120.0,
+        "vol_decimal": 0.149138
+      },
+      {
+        "expiry_date": "2026-12-15",
+        "option_type": "call",
+        "strike": 80.0,
+        "vol_decimal": 0.243908
+      },
+      {
+        "expiry_date": "2026-12-15",
+        "option_type": "call",
+        "strike": 85.0,
+        "vol_decimal": 0.231356
+      },
+      {
+        "expiry_date": "2026-12-15",
+        "option_type": "call",
+        "strike": 90.0,
+        "vol_decimal": 0.218779
+      },
+      {
+        "expiry_date": "2026-12-15",
+        "option_type": "call",
+        "strike": 95.0,
+        "vol_decimal": 0.206185
+      },
+      {
+        "expiry_date": "2026-12-15",
+        "option_type": "call",
+        "strike": 100.0,
+        "vol_decimal": 0.193679
+      },
+      {
+        "expiry_date": "2026-12-15",
+        "option_type": "call",
+        "strike": 105.0,
+        "vol_decimal": 0.181553
+      },
+      {
+        "expiry_date": "2026-12-15",
+        "option_type": "call",
+        "strike": 110.0,
+        "vol_decimal": 0.170384
+      },
+      {
+        "expiry_date": "2026-12-15",
+        "option_type": "call",
+        "strike": 115.0,
+        "vol_decimal": 0.160993
+      },
+      {
+        "expiry_date": "2026-12-15",
+        "option_type": "call",
+        "strike": 120.0,
+        "vol_decimal": 0.154091
+      },
+      {
+        "expiry_date": "2027-06-15",
+        "option_type": "call",
+        "strike": 80.0,
+        "vol_decimal": 0.23699
+      },
+      {
+        "expiry_date": "2027-06-15",
+        "option_type": "call",
+        "strike": 85.0,
+        "vol_decimal": 0.226919
+      },
+      {
+        "expiry_date": "2027-06-15",
+        "option_type": "call",
+        "strike": 90.0,
+        "vol_decimal": 0.217087
+      },
+      {
+        "expiry_date": "2027-06-15",
+        "option_type": "call",
+        "strike": 95.0,
+        "vol_decimal": 0.207517
+      },
+      {
+        "expiry_date": "2027-06-15",
+        "option_type": "call",
+        "strike": 100.0,
+        "vol_decimal": 0.19826
+      },
+      {
+        "expiry_date": "2027-06-15",
+        "option_type": "call",
+        "strike": 105.0,
+        "vol_decimal": 0.189405
+      },
+      {
+        "expiry_date": "2027-06-15",
+        "option_type": "call",
+        "strike": 110.0,
+        "vol_decimal": 0.181078
+      },
+      {
+        "expiry_date": "2027-06-15",
+        "option_type": "call",
+        "strike": 115.0,
+        "vol_decimal": 0.17344
+      },
+      {
+        "expiry_date": "2027-06-15",
+        "option_type": "call",
+        "strike": 120.0,
+        "vol_decimal": 0.166673
+      },
+      {
+        "expiry_date": "2027-12-15",
+        "option_type": "call",
+        "strike": 80.0,
+        "vol_decimal": 0.232931
+      },
+      {
+        "expiry_date": "2027-12-15",
+        "option_type": "call",
+        "strike": 85.0,
+        "vol_decimal": 0.224725
+      },
+      {
+        "expiry_date": "2027-12-15",
+        "option_type": "call",
+        "strike": 90.0,
+        "vol_decimal": 0.216823
+      },
+      {
+        "expiry_date": "2027-12-15",
+        "option_type": "call",
+        "strike": 95.0,
+        "vol_decimal": 0.209226
+      },
+      {
+        "expiry_date": "2027-12-15",
+        "option_type": "call",
+        "strike": 100.0,
+        "vol_decimal": 0.201946
+      },
+      {
+        "expiry_date": "2027-12-15",
+        "option_type": "call",
+        "strike": 105.0,
+        "vol_decimal": 0.195004
+      },
+      {
+        "expiry_date": "2027-12-15",
+        "option_type": "call",
+        "strike": 110.0,
+        "vol_decimal": 0.188432
+      },
+      {
+        "expiry_date": "2027-12-15",
+        "option_type": "call",
+        "strike": 115.0,
+        "vol_decimal": 0.182269
+      },
+      {
+        "expiry_date": "2027-12-15",
+        "option_type": "call",
+        "strike": 120.0,
+        "vol_decimal": 0.176561
+      },
+      {
+        "expiry_date": "2028-06-15",
+        "option_type": "call",
+        "strike": 80.0,
+        "vol_decimal": 0.230419
+      },
+      {
+        "expiry_date": "2028-06-15",
+        "option_type": "call",
+        "strike": 85.0,
+        "vol_decimal": 0.223556
+      },
+      {
+        "expiry_date": "2028-06-15",
+        "option_type": "call",
+        "strike": 90.0,
+        "vol_decimal": 0.216994
+      },
+      {
+        "expiry_date": "2028-06-15",
+        "option_type": "call",
+        "strike": 95.0,
+        "vol_decimal": 0.210721
+      },
+      {
+        "expiry_date": "2028-06-15",
+        "option_type": "call",
+        "strike": 100.0,
+        "vol_decimal": 0.204733
+      },
+      {
+        "expiry_date": "2028-06-15",
+        "option_type": "call",
+        "strike": 105.0,
+        "vol_decimal": 0.199028
+      },
+      {
+        "expiry_date": "2028-06-15",
+        "option_type": "call",
+        "strike": 110.0,
+        "vol_decimal": 0.19361
+      },
+      {
+        "expiry_date": "2028-06-15",
+        "option_type": "call",
+        "strike": 115.0,
+        "vol_decimal": 0.188486
+      },
+      {
+        "expiry_date": "2028-06-15",
+        "option_type": "call",
+        "strike": 120.0,
+        "vol_decimal": 0.183667
+      }
+    ],
+    "rate_decimal": 0.045,
+    "spot": 100.0
+  },
+  "metadata": {
+    "evaluation_date": "2026-06-15",
+    "ground_truth_heston": {
+      "dividend_yield_decimal": 0.015,
+      "feller_ratio": 1.196676,
+      "kappa": 1.8,
+      "rate_decimal": 0.045,
+      "rho": -0.7,
+      "sigma": 0.38,
+      "spot": 100.0,
+      "theta": 0.048,
+      "v0": 0.036
+    },
+    "model": "Heston (1993) Analytic Option Chain + Inverted Black IV Surface",
+    "ticker": "SPX-SIM"
+  },
+  "option_chain": [
+    {
+      "call_ask": 20.748345,
+      "call_bid": 20.58302,
+      "call_mid": 20.665683,
+      "expiry_date": "2026-09-15",
+      "implied_vol_decimal": 0.248947,
+      "put_ask": 0.15078,
+      "put_bid": 0.13078,
+      "put_mid": 0.14078,
+      "strike": 80.0
+    },
+    {
+      "call_ask": 16.005435,
+      "call_bid": 15.877902,
+      "call_mid": 15.941668,
+      "expiry_date": "2026-09-15",
+      "implied_vol_decimal": 0.234977,
+      "put_ask": 0.370374,
+      "put_bid": 0.350374,
+      "put_mid": 0.360374,
+      "strike": 85.0
+    },
+    {
+      "call_ask": 11.521446,
+      "call_bid": 11.429642,
+      "call_mid": 11.475544,
+      "expiry_date": "2026-09-15",
+      "implied_vol_decimal": 0.220762,
+      "put_ask": 0.847858,
+      "put_bid": 0.827858,
+      "put_mid": 0.837858,
+      "strike": 90.0
+    },
+    {
+      "call_ask": 7.500389,
+      "call_bid": 7.440625,
+      "call_mid": 7.470507,
+      "expiry_date": "2026-09-15",
+      "implied_vol_decimal": 0.206228,
+      "put_ask": 1.786429,
+      "put_bid": 1.766429,
+      "put_mid": 1.776429,
+      "strike": 95.0
+    },
+    {
+      "call_ask": 4.207472,
+      "call_bid": 4.173947,
+      "call_mid": 4.19071,
+      "expiry_date": "2026-09-15",
+      "implied_vol_decimal": 0.191425,
+      "put_ask": 3.454001,
+      "put_bid": 3.426479,
+      "put_mid": 3.44024,
+      "strike": 100.0
+    },
+    {
+      "call_ask": 1.895657,
+      "call_bid": 1.875657,
+      "call_mid": 1.885657,
+      "expiry_date": "2026-09-15",
+      "implied_vol_decimal": 0.176808,
+      "put_ask": 6.103111,
+      "put_bid": 6.05448,
+      "put_mid": 6.078795,
+      "strike": 105.0
+    },
+    {
+      "call_ask": 0.635775,
+      "call_bid": 0.615775,
+      "call_mid": 0.625775,
+      "expiry_date": "2026-09-15",
+      "implied_vol_decimal": 0.163751,
+      "put_ask": 9.801572,
+      "put_bid": 9.723471,
+      "put_mid": 9.762522,
+      "strike": 110.0
+    },
+    {
+      "call_ask": 0.158263,
+      "call_bid": 0.138263,
+      "call_mid": 0.148263,
+      "expiry_date": "2026-09-15",
+      "implied_vol_decimal": 0.154292,
+      "put_ask": 14.285532,
+      "put_bid": 14.171703,
+      "put_mid": 14.228617,
+      "strike": 115.0
+    },
+    {
+      "call_ask": 0.03695,
+      "call_bid": 0.01695,
+      "call_mid": 0.02695,
+      "expiry_date": "2026-09-15",
+      "implied_vol_decimal": 0.149138,
+      "put_ask": 19.127117,
+      "put_bid": 18.974709,
+      "put_mid": 19.050913,
+      "strike": 120.0
+    },
+    {
+      "call_ask": 21.704527,
+      "call_bid": 21.531582,
+      "call_mid": 21.618054,
+      "expiry_date": "2026-12-15",
+      "implied_vol_decimal": 0.243908,
+      "put_ask": 0.592566,
+      "put_bid": 0.572566,
+      "put_mid": 0.582566,
+      "strike": 80.0
+    },
+    {
+      "call_ask": 17.267363,
+      "call_bid": 17.129774,
+      "call_mid": 17.198568,
+      "expiry_date": "2026-12-15",
+      "implied_vol_decimal": 0.231356,
+      "put_ask": 1.061535,
+      "put_bid": 1.041535,
+      "put_mid": 1.051535,
+      "strike": 85.0
+    },
+    {
+      "call_ask": 13.118835,
+      "call_bid": 13.014303,
+      "call_mid": 13.066569,
+      "expiry_date": "2026-12-15",
+      "implied_vol_decimal": 0.218779,
+      "put_ask": 1.81799,
+      "put_bid": 1.79799,
+      "put_mid": 1.80799,
+      "strike": 90.0
+    },
+    {
+      "call_ask": 9.378693,
+      "call_bid": 9.303963,
+      "call_mid": 9.341328,
+      "expiry_date": "2026-12-15",
+      "implied_vol_decimal": 0.206185,
+      "put_ask": 2.983089,
+      "put_bid": 2.959319,
+      "put_mid": 2.971204,
+      "strike": 95.0
+    },
+    {
+      "call_ask": 6.183094,
+      "call_bid": 6.133826,
+      "call_mid": 6.15846,
+      "expiry_date": "2026-12-15",
+      "implied_vol_decimal": 0.193679,
+      "put_ask": 4.695498,
+      "put_bid": 4.658083,
+      "put_mid": 4.67679,
+      "strike": 100.0
+    },
+    {
+      "call_ask": 3.662124,
+      "call_bid": 3.632944,
+      "call_mid": 3.647534,
+      "expiry_date": "2026-12-15",
+      "implied_vol_decimal": 0.181553,
+      "put_ask": 7.082537,
+      "put_bid": 7.026102,
+      "put_mid": 7.05432,
+      "strike": 105.0
+    },
+    {
+      "call_ask": 1.895897,
+      "call_bid": 1.875897,
+      "call_mid": 1.885897,
+      "expiry_date": "2026-12-15",
+      "implied_vol_decimal": 0.170384,
+      "put_ask": 10.221862,
+      "put_bid": 10.140413,
+      "put_mid": 10.181137,
+      "strike": 110.0
+    },
+    {
+      "call_ask": 0.84514,
+      "call_bid": 0.82514,
+      "call_mid": 0.83514,
+      "expiry_date": "2026-12-15",
+      "implied_vol_decimal": 0.160993,
+      "put_ask": 14.07491,
+      "put_bid": 13.96276,
+      "put_mid": 14.018835,
+      "strike": 115.0
+    },
+    {
+      "call_ask": 0.329446,
+      "call_bid": 0.309446,
+      "call_mid": 0.319446,
+      "expiry_date": "2026-12-15",
+      "implied_vol_decimal": 0.154091,
+      "put_ask": 18.465163,
+      "put_bid": 18.31803,
+      "put_mid": 18.391596,
+      "strike": 120.0
+    },
+    {
+      "call_ask": 23.621368,
+      "call_bid": 23.43315,
+      "call_mid": 23.527259,
+      "expiry_date": "2027-06-15",
+      "implied_vol_decimal": 0.23699,
+      "put_ask": 1.505864,
+      "put_bid": 1.485864,
+      "put_mid": 1.495864,
+      "strike": 80.0
+    },
+    {
+      "call_ask": 19.559807,
+      "call_bid": 19.403952,
+      "call_mid": 19.481879,
+      "expiry_date": "2027-06-15",
+      "implied_vol_decimal": 0.226919,
+      "put_ask": 2.240471,
+      "put_bid": 2.220471,
+      "put_mid": 2.230471,
+      "strike": 85.0
+    },
+    {
+      "call_ask": 15.767795,
+      "call_bid": 15.642155,
+      "call_mid": 15.704975,
+      "expiry_date": "2027-06-15",
+      "implied_vol_decimal": 0.217087,
+      "put_ask": 3.246488,
+      "put_bid": 3.22062,
+      "put_mid": 3.233554,
+      "strike": 90.0
+    },
+    {
+      "call_ask": 12.307986,
+      "call_bid": 12.209915,
+      "call_mid": 12.25895,
+      "expiry_date": "2027-06-15",
+      "implied_vol_decimal": 0.207517,
+      "put_ask": 4.585787,
+      "put_bid": 4.549247,
+      "put_mid": 4.567517,
+      "strike": 95.0
+    },
+    {
+      "call_ask": 9.243824,
+      "call_bid": 9.170168,
+      "call_mid": 9.206996,
+      "expiry_date": "2027-06-15",
+      "implied_vol_decimal": 0.19826,
+      "put_ask": 6.320733,
+      "put_bid": 6.270368,
+      "put_mid": 6.295551,
+      "strike": 100.0
+    },
+    {
+      "call_ask": 6.631988,
+      "call_bid": 6.579143,
+      "call_mid": 6.605565,
+      "expiry_date": "2027-06-15",
+      "implied_vol_decimal": 0.189405,
+      "put_ask": 8.508003,
+      "put_bid": 8.44021,
+      "put_mid": 8.474107,
+      "strike": 105.0
+    },
+    {
+      "call_ask": 4.511445,
+      "call_bid": 4.475498,
+      "call_mid": 4.493472,
+      "expiry_date": "2027-06-15",
+      "implied_vol_decimal": 0.181078,
+      "put_ask": 11.186569,
+      "put_bid": 11.097433,
+      "put_mid": 11.142001,
+      "strike": 110.0
+    },
+    {
+      "call_ask": 2.890678,
+      "call_bid": 2.867645,
+      "call_mid": 2.879161,
+      "expiry_date": "2027-06-15",
+      "implied_vol_decimal": 0.17344,
+      "put_ask": 14.364908,
+      "put_bid": 14.250447,
+      "put_mid": 14.307678,
+      "strike": 115.0
+    },
+    {
+      "call_ask": 1.740919,
+      "call_bid": 1.720919,
+      "call_mid": 1.730919,
+      "expiry_date": "2027-06-15",
+      "implied_vol_decimal": 0.166673,
+      "put_ask": 18.01118,
+      "put_bid": 17.867665,
+      "put_mid": 17.939422,
+      "strike": 120.0
+    },
+    {
+      "call_ask": 25.364047,
+      "call_bid": 25.161943,
+      "call_mid": 25.262995,
+      "expiry_date": "2027-12-15",
+      "implied_vol_decimal": 0.232931,
+      "put_ask": 2.273488,
+      "put_bid": 2.253488,
+      "put_mid": 2.263488,
+      "strike": 80.0
+    },
+    {
+      "call_ask": 21.557191,
+      "call_bid": 21.38542,
+      "call_mid": 21.471306,
+      "expiry_date": "2027-12-15",
+      "implied_vol_decimal": 0.224725,
+      "put_ask": 3.15773,
+      "put_bid": 3.132569,
+      "put_mid": 3.14515,
+      "strike": 85.0
+    },
+    {
+      "call_ask": 17.997079,
+      "call_bid": 17.853676,
+      "call_mid": 17.925378,
+      "expiry_date": "2027-12-15",
+      "implied_vol_decimal": 0.216823,
+      "put_ask": 4.289663,
+      "put_bid": 4.255482,
+      "put_mid": 4.272572,
+      "strike": 90.0
+    },
+    {
+      "call_ask": 14.722567,
+      "call_bid": 14.605256,
+      "call_mid": 14.663911,
+      "expiry_date": "2027-12-15",
+      "implied_vol_decimal": 0.209226,
+      "put_ask": 5.707194,
+      "put_bid": 5.661719,
+      "put_mid": 5.684457,
+      "strike": 95.0
+    },
+    {
+      "call_ask": 11.769921,
+      "call_bid": 11.676137,
+      "call_mid": 11.723029,
+      "expiry_date": "2027-12-15",
+      "implied_vol_decimal": 0.201946,
+      "put_ask": 7.446592,
+      "put_bid": 7.387257,
+      "put_mid": 7.416924,
+      "strike": 100.0
+    },
+    {
+      "call_ask": 9.169432,
+      "call_bid": 9.096369,
+      "call_mid": 9.132901,
+      "expiry_date": "2027-12-15",
+      "implied_vol_decimal": 0.195004,
+      "put_ask": 9.538147,
+      "put_bid": 9.462146,
+      "put_mid": 9.500147,
+      "strike": 105.0
+    },
+    {
+      "call_ask": 6.941531,
+      "call_bid": 6.88622,
+      "call_mid": 6.913876,
+      "expiry_date": "2027-12-15",
+      "implied_vol_decimal": 0.188432,
+      "put_ask": 12.00229,
+      "put_bid": 11.906654,
+      "put_mid": 11.954472,
+      "strike": 110.0
+    },
+    {
+      "call_ask": 5.092964,
+      "call_bid": 5.052382,
+      "call_mid": 5.072673,
+      "expiry_date": "2027-12-15",
+      "implied_vol_decimal": 0.182269,
+      "put_ask": 14.845767,
+      "put_bid": 14.727474,
+      "put_mid": 14.78662,
+      "strike": 115.0
+    },
+    {
+      "call_ask": 3.613927,
+      "call_bid": 3.585131,
+      "call_mid": 3.599529,
+      "expiry_date": "2027-12-15",
+      "implied_vol_decimal": 0.176561,
+      "put_ask": 18.058774,
+      "put_bid": 17.914879,
+      "put_mid": 17.986826,
+      "strike": 120.0
+    },
+    {
+      "call_ask": 26.939917,
+      "call_bid": 26.725256,
+      "call_mid": 26.832587,
+      "expiry_date": "2028-06-15",
+      "implied_vol_decimal": 0.230419,
+      "put_ask": 2.909093,
+      "put_bid": 2.885913,
+      "put_mid": 2.897503,
+      "strike": 80.0
+    },
+    {
+      "call_ask": 23.33204,
+      "call_bid": 23.146128,
+      "call_mid": 23.239084,
+      "expiry_date": "2028-06-15",
+      "implied_vol_decimal": 0.223556,
+      "put_ask": 3.888585,
+      "put_bid": 3.8576,
+      "put_mid": 3.873093,
+      "strike": 85.0
+    },
+    {
+      "call_ask": 19.950666,
+      "call_bid": 19.791696,
+      "call_mid": 19.871181,
+      "expiry_date": "2028-06-15",
+      "implied_vol_decimal": 0.216994,
+      "put_ask": 5.094579,
+      "put_bid": 5.053985,
+      "put_mid": 5.074282,
+      "strike": 90.0
+    },
+    {
+      "call_ask": 16.821585,
+      "call_bid": 16.687548,
+      "call_mid": 16.754566,
+      "expiry_date": "2028-06-15",
+      "implied_vol_decimal": 0.210721,
+      "put_ask": 6.552867,
+      "put_bid": 6.500653,
+      "put_mid": 6.52676,
+      "strike": 95.0
+    },
+    {
+      "call_ask": 13.967427,
+      "call_bid": 13.856132,
+      "call_mid": 13.911779,
+      "expiry_date": "2028-06-15",
+      "implied_vol_decimal": 0.204733,
+      "put_ask": 8.286078,
+      "put_bid": 8.220054,
+      "put_mid": 8.253066,
+      "strike": 100.0
+    },
+    {
+      "call_ask": 11.406013,
+      "call_bid": 11.315128,
+      "call_mid": 11.36057,
+      "expiry_date": "2028-06-15",
+      "implied_vol_decimal": 0.199028,
+      "put_ask": 10.312033,
+      "put_bid": 10.229865,
+      "put_mid": 10.270949,
+      "strike": 105.0
+    },
+    {
+      "call_ask": 9.148731,
+      "call_bid": 9.075833,
+      "call_mid": 9.112282,
+      "expiry_date": "2028-06-15",
+      "implied_vol_decimal": 0.19361,
+      "put_ask": 12.64212,
+      "put_bid": 12.541386,
+      "put_mid": 12.591753,
+      "strike": 110.0
+    },
+    {
+      "call_ask": 7.199145,
+      "call_bid": 7.141782,
+      "call_mid": 7.170464,
+      "expiry_date": "2028-06-15",
+      "implied_vol_decimal": 0.188486,
+      "put_ask": 15.279904,
+      "put_bid": 15.158152,
+      "put_mid": 15.219028,
+      "strike": 115.0
+    },
+    {
+      "call_ask": 5.552074,
+      "call_bid": 5.507834,
+      "call_mid": 5.529954,
+      "expiry_date": "2028-06-15",
+      "implied_vol_decimal": 0.183667,
+      "put_ask": 18.220201,
+      "put_bid": 18.07502,
+      "put_mid": 18.14761,
+      "strike": 120.0
+    }
+  ]
+}

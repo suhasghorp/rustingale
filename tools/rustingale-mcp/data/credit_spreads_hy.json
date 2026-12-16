@@ -1,0 +1,115 @@
+{
+  "bootstrap_credit_curve": {
+    "cds_quotes": [
+      {
+        "spread_bps": 273.46,
+        "tenor": "1Y"
+      },
+      {
+        "spread_bps": 298.11,
+        "tenor": "2Y"
+      },
+      {
+        "spread_bps": 318.87,
+        "tenor": "3Y"
+      },
+      {
+        "spread_bps": 355.3,
+        "tenor": "5Y"
+      },
+      {
+        "spread_bps": 378.46,
+        "tenor": "7Y"
+      },
+      {
+        "spread_bps": 400.98,
+        "tenor": "10Y"
+      }
+    ],
+    "discount_curve": {
+      "currency": "USD",
+      "day_count": "Actual365Fixed",
+      "evaluation_date": "2026-06-15",
+      "instruments": [
+        {
+          "rate_decimal": 0.038013,
+          "tenor": "1M",
+          "type": "deposit"
+        },
+        {
+          "rate_decimal": 0.038095,
+          "tenor": "3M",
+          "type": "deposit"
+        },
+        {
+          "rate_decimal": 0.0383,
+          "tenor": "6M",
+          "type": "deposit"
+        },
+        {
+          "rate_decimal": 0.038569,
+          "tenor": "1Y",
+          "type": "swap"
+        },
+        {
+          "rate_decimal": 0.039581,
+          "tenor": "2Y",
+          "type": "swap"
+        },
+        {
+          "rate_decimal": 0.040724,
+          "tenor": "3Y",
+          "type": "swap"
+        },
+        {
+          "rate_decimal": 0.042633,
+          "tenor": "5Y",
+          "type": "swap"
+        },
+        {
+          "rate_decimal": 0.043868,
+          "tenor": "7Y",
+          "type": "swap"
+        },
+        {
+          "rate_decimal": 0.044862,
+          "tenor": "10Y",
+          "type": "swap"
+        },
+        {
+          "rate_decimal": 0.045747,
+          "tenor": "20Y",
+          "type": "swap"
+        },
+        {
+          "rate_decimal": 0.045918,
+          "tenor": "30Y",
+          "type": "swap"
+        }
+      ],
+      "interpolation": "MonotonicLogCubicDiscount",
+      "type": "bootstrapped"
+    },
+    "evaluation_date": "2026-06-15",
+    "output_tenors": [
+      "1Y",
+      "2Y",
+      "3Y",
+      "5Y",
+      "7Y",
+      "10Y"
+    ],
+    "recovery_rate": 0.4
+  },
+  "metadata": {
+    "evaluation_date": "2026-06-15",
+    "model": "Duffie-Singleton (1999) Hazard-Rate Curve + MidPoint Par CDS Pricing",
+    "parameters": {
+      "kappa": 0.22,
+      "lambda0": 0.035,
+      "lambda_inf": 0.09,
+      "recovery_rate": 0.4
+    },
+    "tier": "high-yield"
+  }
+}

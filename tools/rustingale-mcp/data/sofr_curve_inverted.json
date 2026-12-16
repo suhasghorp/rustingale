@@ -1,0 +1,90 @@
+{
+  "bootstrap_yield_curve": {
+    "currency": "USD",
+    "day_count": "Actual365Fixed",
+    "evaluation_date": "2026-06-15",
+    "instruments": [
+      {
+        "rate_decimal": 0.052852,
+        "tenor": "1M",
+        "type": "deposit"
+      },
+      {
+        "rate_decimal": 0.050999,
+        "tenor": "3M",
+        "type": "deposit"
+      },
+      {
+        "rate_decimal": 0.048717,
+        "tenor": "6M",
+        "type": "deposit"
+      },
+      {
+        "rate_decimal": 0.044938,
+        "tenor": "1Y",
+        "type": "swap"
+      },
+      {
+        "rate_decimal": 0.040823,
+        "tenor": "2Y",
+        "type": "swap"
+      },
+      {
+        "rate_decimal": 0.039136,
+        "tenor": "3Y",
+        "type": "swap"
+      },
+      {
+        "rate_decimal": 0.038227,
+        "tenor": "5Y",
+        "type": "swap"
+      },
+      {
+        "rate_decimal": 0.038258,
+        "tenor": "7Y",
+        "type": "swap"
+      },
+      {
+        "rate_decimal": 0.038594,
+        "tenor": "10Y",
+        "type": "swap"
+      },
+      {
+        "rate_decimal": 0.039488,
+        "tenor": "20Y",
+        "type": "swap"
+      },
+      {
+        "rate_decimal": 0.039884,
+        "tenor": "30Y",
+        "type": "swap"
+      }
+    ],
+    "interpolation": "MonotonicLogCubicDiscount",
+    "output_tenors": [
+      "3M",
+      "6M",
+      "1Y",
+      "2Y",
+      "3Y",
+      "5Y",
+      "7Y",
+      "10Y",
+      "20Y",
+      "30Y"
+    ]
+  },
+  "metadata": {
+    "evaluation_date": "2026-06-15",
+    "model": "Nelson-Siegel-Svensson (1994)",
+    "parameters": {
+      "beta0": 0.041,
+      "beta1": 0.013,
+      "beta2": -0.018,
+      "beta3": -0.008,
+      "tau1": 1.2,
+      "tau2": 3.5
+    },
+    "regime": "inverted"
+  }
+}

@@ -1,6 +1,6 @@
 //! Integration and JSON Schema contract tests for all 8 Rustingale MCP tools.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,6 +13,7 @@ use tower::ServiceExt;
 
 use rustingale_mcp::cache::CurveCache;
 use rustingale_mcp::http::{HttpConfig, build_router};
+use rustingale_mcp::server::ToolExposureMode;
 
 fn test_app(config: HttpConfig) -> axum::Router {
     let cache = Arc::new(CurveCache::new(64, Duration::from_secs(300)));
@@ -20,10 +21,15 @@ fn test_app(config: HttpConfig) -> axum::Router {
     build_router(&cache, &sem, config)
 }
 
-async fn post_mcp(app: &axum::Router, body: Value, extra_headers: &[(&str, &str)]) -> (StatusCode, Value) {
+async fn post_mcp_at(
+    app: &axum::Router,
+    uri: &str,
+    body: Value,
+    extra_headers: &[(&str, &str)],
+) -> (StatusCode, Value) {
     let mut builder = Request::builder()
         .method(Method::POST)
-        .uri("/mcp")
+        .uri(uri)
         .header("host", "localhost:8080")
         .header("content-type", "application/json")
         .header("accept", "application/json, text/event-stream");
@@ -33,14 +39,12 @@ async fn post_mcp(app: &axum::Router, body: Value, extra_headers: &[(&str, &str)
     }
 
     let req = builder
-        .body(Body::from(serde_json::to_vec(&body).expect("serialize JSON-RPC")))
+        .body(Body::from(
+            serde_json::to_vec(&body).expect("serialize JSON-RPC"),
+        ))
         .expect("build request");
 
-    let resp = app
-        .clone()
-        .oneshot(req)
-        .await
-        .expect("router oneshot");
+    let resp = app.clone().oneshot(req).await.expect("router oneshot");
     let status = resp.status();
     let bytes = resp
         .into_body()
@@ -62,9 +66,24 @@ async fn post_mcp(app: &axum::Router, body: Value, extra_headers: &[(&str, &str)
     (status, json)
 }
 
-async fn call_tool(app: &axum::Router, id: u64, name: &str, arguments: Value) -> Value {
-    let (status, resp) = post_mcp(
+async fn post_mcp(
+    app: &axum::Router,
+    body: Value,
+    extra_headers: &[(&str, &str)],
+) -> (StatusCode, Value) {
+    post_mcp_at(app, "/mcp", body, extra_headers).await
+}
+
+async fn call_tool_at(
+    app: &axum::Router,
+    uri: &str,
+    id: u64,
+    name: &str,
+    arguments: Value,
+) -> Value {
+    let (status, resp) = post_mcp_at(
         app,
+        uri,
         json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -85,12 +104,17 @@ async fn call_tool(app: &axum::Router, id: u64, name: &str, arguments: Value) ->
     resp["result"].clone()
 }
 
+async fn call_tool(app: &axum::Router, id: u64, name: &str, arguments: Value) -> Value {
+    call_tool_at(app, "/mcp", id, name, arguments).await
+}
+
 #[tokio::test]
 async fn healthz_and_gateway_secret_guard() {
     let app = test_app(HttpConfig {
         gateway_secret: Some("super-secret-token".to_string()),
         rate_limit_rpm: None,
         allowed_hosts: Some(vec!["*".to_string()]),
+        tool_mode: ToolExposureMode::All,
     });
 
     let health_req = Request::builder()
@@ -98,7 +122,11 @@ async fn healthz_and_gateway_secret_guard() {
         .uri("/healthz")
         .body(Body::empty())
         .expect("health request");
-    let health_resp = app.clone().oneshot(health_req).await.expect("health oneshot");
+    let health_resp = app
+        .clone()
+        .oneshot(health_req)
+        .await
+        .expect("health oneshot");
     assert_eq!(health_resp.status(), StatusCode::OK);
 
     let list_req = json!({
@@ -113,8 +141,12 @@ async fn healthz_and_gateway_secret_guard() {
     assert_eq!(status_unauth, StatusCode::UNAUTHORIZED);
 
     // Wrong secret -> 401
-    let (status_wrong, _) =
-        post_mcp(&app, list_req.clone(), &[("x-internal-gateway-secret", "wrong")]).await;
+    let (status_wrong, _) = post_mcp(
+        &app,
+        list_req.clone(),
+        &[("x-internal-gateway-secret", "wrong")],
+    )
+    .await;
     assert_eq!(status_wrong, StatusCode::UNAUTHORIZED);
 
     // Matching secret -> 200
@@ -134,6 +166,7 @@ async fn all_eight_tools_enforce_input_and_output_json_schemas() {
         gateway_secret: None,
         rate_limit_rpm: None,
         allowed_hosts: Some(vec!["*".to_string()]),
+        tool_mode: ToolExposureMode::All,
     });
 
     // 1. Initialize handshake
@@ -485,4 +518,1067 @@ async fn all_eight_tools_enforce_input_and_output_json_schemas() {
     )
     .await;
     assert_eq!(missing_curve_res["isError"], json!(true));
+}
+
+#[tokio::test]
+async fn lazy_mode_minimizes_tools_list_and_chains_search_describe_execute() {
+    let app = test_app(HttpConfig {
+        gateway_secret: None,
+        rate_limit_rpm: None,
+        allowed_hosts: Some(vec!["*".to_string()]),
+        tool_mode: ToolExposureMode::default(),
+    });
+
+    let list_req = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": {}
+    });
+
+    let (full_status, full_list) = post_mcp_at(&app, "/mcp/all", list_req.clone(), &[]).await;
+    assert_eq!(full_status, StatusCode::OK);
+    let full_bytes = serde_json::to_vec(&full_list["result"]["tools"])
+        .expect("serialize full tools")
+        .len();
+
+    // Default `/mcp` endpoint now defaults to Lazy mode.
+    let (lazy_status, lazy_list) = post_mcp_at(&app, "/mcp", list_req, &[]).await;
+    assert_eq!(lazy_status, StatusCode::OK);
+    let lazy_tools = lazy_list["result"]["tools"]
+        .as_array()
+        .expect("lazy tools array");
+    let lazy_bytes = serde_json::to_vec(lazy_tools)
+        .expect("serialize lazy tools")
+        .len();
+
+    assert_eq!(
+        lazy_tools.len(),
+        3,
+        "Default /mcp (Lazy) endpoint must expose only 3 meta-tools"
+    );
+    assert!(
+        lazy_bytes < full_bytes / 4,
+        "Expected lazy tools payload ({lazy_bytes} B) to be <25% of full payload ({full_bytes} B)"
+    );
+
+    let lazy_names: BTreeSet<&str> = lazy_tools
+        .iter()
+        .map(|t| t["name"].as_str().expect("tool name"))
+        .collect();
+    assert_eq!(
+        lazy_names,
+        BTreeSet::from(["describe_tool", "execute_tool", "search_tools"])
+    );
+
+    for tool in lazy_tools {
+        let name = tool["name"].as_str().expect("name");
+        assert_eq!(
+            tool["inputSchema"]["additionalProperties"],
+            json!(false),
+            "Meta-tool {name} must enforce deny_unknown_fields"
+        );
+        jsonschema::validator_for(&tool["inputSchema"])
+            .unwrap_or_else(|e| panic!("Invalid inputSchema for {name}: {e}"));
+        jsonschema::validator_for(&tool["outputSchema"])
+            .unwrap_or_else(|e| panic!("Invalid outputSchema for {name}: {e}"));
+    }
+
+    // 1. Search for exotic pricing tools
+    let search_res = call_tool_at(
+        &app,
+        "/mcp/lazy",
+        2,
+        "search_tools",
+        json!({ "query": "barrier exotic" }),
+    )
+    .await;
+    assert_ne!(search_res["isError"], json!(true));
+    assert_eq!(
+        search_res["structuredContent"]["total_catalog_tools"],
+        json!(19)
+    );
+    let matches = search_res["structuredContent"]["matches"]
+        .as_array()
+        .expect("matches array");
+    assert!(
+        matches
+            .iter()
+            .any(|m| m["name"] == json!("price_exotic_option"))
+    );
+
+    // 2. Describe price_exotic_option on demand and compile its returned schemas
+    let desc_res = call_tool_at(
+        &app,
+        "/mcp/lazy",
+        3,
+        "describe_tool",
+        json!({ "name": "price_exotic_option" }),
+    )
+    .await;
+    assert_ne!(desc_res["isError"], json!(true));
+    let exotic_in = jsonschema::validator_for(&desc_res["structuredContent"]["input_schema"])
+        .expect("valid input schema from describe_tool");
+    let exotic_out = jsonschema::validator_for(&desc_res["structuredContent"]["output_schema"])
+        .expect("valid output schema from describe_tool");
+
+    // 3. Execute price_exotic_option via execute_tool
+    let exotic_args = json!({
+        "spot": 100.0,
+        "evaluation_date": "2025-01-15",
+        "expiry_date": "2026-01-15",
+        "rate_decimal": 0.05,
+        "dividend_yield_decimal": 0.01,
+        "vol_decimal": 0.20,
+        "option_type": "call",
+        "engine": "analytic",
+        "spec": {
+            "exotic_type": "barrier",
+            "strike": 100.0,
+            "barrier_type": "down_out",
+            "barrier_level": 80.0,
+            "rebate": 0.0
+        }
+    });
+    assert!(exotic_in.is_valid(&exotic_args));
+    let exec_res = call_tool_at(
+        &app,
+        "/mcp/lazy",
+        4,
+        "execute_tool",
+        json!({
+            "name": "price_exotic_option",
+            "arguments": exotic_args
+        }),
+    )
+    .await;
+    assert_ne!(exec_res["isError"], json!(true), "exec error: {exec_res}");
+    assert_eq!(
+        exec_res["structuredContent"]["tool"],
+        json!("price_exotic_option")
+    );
+    let result_payload = &exec_res["structuredContent"]["result"];
+    assert!(exotic_out.is_valid(result_payload));
+    assert!(
+        result_payload["npv"].as_f64().expect("npv") > 0.0,
+        "Expected positive barrier NPV"
+    );
+
+    // 4. Verify CurveCache works seamlessly across lazy execute_tool calls
+    let yc_exec = call_tool_at(
+        &app,
+        "/mcp/lazy",
+        5,
+        "execute_tool",
+        json!({
+            "name": "bootstrap_yield_curve",
+            "arguments": {
+                "evaluation_date": "2025-01-15",
+                "currency": "USD",
+                "instruments": [
+                    { "type": "deposit", "tenor": "3M", "rate_decimal": 0.045 },
+                    { "type": "swap", "tenor": "2Y", "rate_decimal": 0.042 },
+                    { "type": "swap", "tenor": "5Y", "rate_decimal": 0.041 }
+                ],
+                "output_tenors": ["1Y", "5Y"]
+            }
+        }),
+    )
+    .await;
+    assert_ne!(yc_exec["isError"], json!(true), "yc error: {yc_exec}");
+    let curve_id = yc_exec["structuredContent"]["result"]["curve_id"]
+        .as_str()
+        .expect("curve_id")
+        .to_string();
+
+    let bond_exec = call_tool_at(
+        &app,
+        "/mcp/lazy",
+        6,
+        "execute_tool",
+        json!({
+            "name": "price_bond",
+            "arguments": {
+                "issue_date": "2025-01-15",
+                "settlement_date": "2025-01-15",
+                "maturity_date": "2030-01-15",
+                "bond_type": "fixed",
+                "coupon_rate_decimal": 0.045,
+                "discount_curve": {
+                    "type": "cached",
+                    "curve_id": curve_id
+                }
+            }
+        }),
+    )
+    .await;
+    assert_ne!(bond_exec["isError"], json!(true), "bond error: {bond_exec}");
+    assert!(
+        bond_exec["structuredContent"]["result"]["clean_price"]
+            .as_f64()
+            .is_some()
+    );
+
+    // 5. Negative checks for describe_tool / execute_tool
+    let unknown_desc = call_tool_at(
+        &app,
+        "/mcp/lazy",
+        7,
+        "describe_tool",
+        json!({ "name": "nonexistent_tool" }),
+    )
+    .await;
+    assert_eq!(unknown_desc["isError"], json!(true));
+
+    let bad_exec = call_tool_at(
+        &app,
+        "/mcp/lazy",
+        8,
+        "execute_tool",
+        json!({
+            "name": "price_vanilla_option",
+            "arguments": { "spot": 100.0 }
+        }),
+    )
+    .await;
+    assert_eq!(bad_exec["isError"], json!(true));
+}
+
+#[tokio::test]
+async fn hybrid_mode_exposes_core_four_plus_meta_tools() {
+    let app = test_app(HttpConfig {
+        gateway_secret: None,
+        rate_limit_rpm: None,
+        allowed_hosts: Some(vec!["*".to_string()]),
+        tool_mode: ToolExposureMode::All,
+    });
+
+    let (status, list_resp) = post_mcp_at(
+        &app,
+        "/mcp/hybrid",
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/list",
+            "params": {}
+        }),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let tools = list_resp["result"]["tools"]
+        .as_array()
+        .expect("hybrid tools");
+    let names: BTreeSet<&str> = tools
+        .iter()
+        .map(|t| t["name"].as_str().expect("name"))
+        .collect();
+    assert_eq!(
+        names,
+        BTreeSet::from([
+            "bootstrap_yield_curve",
+            "describe_tool",
+            "execute_tool",
+            "price_bond",
+            "price_interest_rate_swap",
+            "price_vanilla_option",
+            "search_tools",
+        ])
+    );
+
+    // Core tool executes natively
+    let vanilla_res = call_tool_at(
+        &app,
+        "/mcp/hybrid",
+        2,
+        "price_vanilla_option",
+        json!({
+            "spot": 100.0,
+            "strike": 100.0,
+            "evaluation_date": "2025-01-15",
+            "expiry_date": "2026-01-15",
+            "rate_decimal": 0.05,
+            "vol_decimal": 0.20,
+            "option_type": "call"
+        }),
+    )
+    .await;
+    assert_ne!(vanilla_res["isError"], json!(true));
+
+    // Non-core tool executes via execute_tool
+    let sched_res = call_tool_at(
+        &app,
+        "/mcp/hybrid",
+        3,
+        "execute_tool",
+        json!({
+            "name": "generate_schedule",
+            "arguments": {
+                "effective_date": "2025-01-15",
+                "termination_date": "2026-01-15",
+                "tenor": "6M"
+            }
+        }),
+    )
+    .await;
+    assert_ne!(sched_res["isError"], json!(true));
+    assert_eq!(
+        sched_res["structuredContent"]["result"]["period_count"],
+        json!(2)
+    );
+}
+
+#[tokio::test]
+async fn all_eleven_new_vol_and_option_tools_pass_schema_and_execution_contracts() {
+    async fn run_contract(app: &axum::Router, id: u64, tool_name: &str, args: Value) -> Value {
+        let desc = call_tool_at(
+            app,
+            "/mcp",
+            id * 10,
+            "describe_tool",
+            json!({ "name": tool_name }),
+        )
+        .await;
+        assert_ne!(
+            desc["isError"],
+            json!(true),
+            "describe_tool({tool_name}): {desc}"
+        );
+        let in_val = jsonschema::validator_for(&desc["structuredContent"]["input_schema"])
+            .unwrap_or_else(|e| panic!("Invalid input_schema for {tool_name}: {e}"));
+        let out_val = jsonschema::validator_for(&desc["structuredContent"]["output_schema"])
+            .unwrap_or_else(|e| panic!("Invalid output_schema for {tool_name}: {e}"));
+        if let Err(err) = in_val.validate(&args) {
+            panic!("Test args for {tool_name} failed input_schema: {err}\nArgs: {args}");
+        }
+
+        let exec = call_tool_at(
+            app,
+            "/mcp",
+            id * 10 + 1,
+            "execute_tool",
+            json!({ "name": tool_name, "arguments": args }),
+        )
+        .await;
+        assert_ne!(
+            exec["isError"],
+            json!(true),
+            "execute_tool({tool_name}): {exec}"
+        );
+        let payload = exec["structuredContent"]["result"].clone();
+        if let Err(err) = out_val.validate(&payload) {
+            panic!("Output for {tool_name} failed output_schema: {err}\nOutput: {payload}");
+        }
+        payload
+    }
+
+    let app = test_app(HttpConfig {
+        gateway_secret: None,
+        rate_limit_rpm: None,
+        allowed_hosts: Some(vec!["*".to_string()]),
+        tool_mode: ToolExposureMode::default(),
+    });
+
+    // 1. evaluate_smile_section (SABR, No-Arb SABR, SVI, ZABR, Kahale, Calibrate SABR)
+    for (idx, spec) in [
+        json!({ "model": "sabr", "alpha": 0.03, "beta": 0.5, "nu": 0.4, "rho": -0.1 }),
+        json!({ "model": "no_arb_sabr", "alpha": 0.03, "beta": 0.5, "nu": 0.4, "rho": -0.1 }),
+        json!({ "model": "svi", "a": 0.04, "b": 0.1, "sigma": 0.1, "rho": -0.3, "m": 0.0 }),
+        json!({ "model": "zabr", "alpha": 0.03, "beta": 0.5, "nu": 0.4, "rho": -0.1, "gamma": 1.0, "evaluation": "short_maturity_lognormal" }),
+        json!({
+            "model": "kahale",
+            "strikes": [0.02, 0.03, 0.04, 0.05, 0.06],
+            "vols": [0.28, 0.23, 0.20, 0.21, 0.24]
+        }),
+        json!({
+            "model": "calibrate_sabr",
+            "strikes": [0.02, 0.03, 0.04, 0.05, 0.06],
+            "vols": [0.27, 0.23, 0.20, 0.19, 0.20],
+            "fixed_beta": true,
+            "initial_beta": 0.5
+        }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let out = run_contract(
+            &app,
+            100 + idx as u64,
+            "evaluate_smile_section",
+            json!({
+                "time_to_expiry_years": 1.0,
+                "forward": 0.04,
+                "spec": spec,
+                "query_strikes": [0.03, 0.04, 0.05]
+            }),
+        )
+        .await;
+        assert_eq!(out["points"].as_array().expect("points").len(), 3);
+    }
+
+    // 2. build_black_vol_surface (with Dupire local vol)
+    let bvs = run_contract(
+        &app,
+        200,
+        "build_black_vol_surface",
+        json!({
+            "evaluation_date": "2025-01-15",
+            "expiry_dates": ["2025-07-15", "2026-01-15", "2027-01-15"],
+            "strikes": [80.0, 100.0, 120.0],
+            "vol_matrix": [
+                [0.24, 0.23, 0.22],
+                [0.20, 0.20, 0.20],
+                [0.22, 0.215, 0.21]
+            ],
+            "spot": 100.0,
+            "rate_decimal": 0.04,
+            "dividend_yield_decimal": 0.01,
+            "queries": [
+                { "expiry_date": "2026-01-15", "strike": 100.0 },
+                { "expiry_date": "2026-07-15", "strike": 95.0 }
+            ]
+        }),
+    )
+    .await;
+    assert!(bvs["points"][0]["local_vol"].as_f64().is_some());
+
+    // 3. calibrate_andreasen_huge_surface
+    let ah = run_contract(
+        &app,
+        210,
+        "calibrate_andreasen_huge_surface",
+        json!({
+            "evaluation_date": "2025-01-15",
+            "spot": 100.0,
+            "rate_decimal": 0.03,
+            "dividend_yield_decimal": 0.01,
+            "n_grid_points": 60,
+            "quotes": [
+                { "expiry_date": "2025-07-15", "strike": 90.0, "vol_decimal": 0.23 },
+                { "expiry_date": "2025-07-15", "strike": 100.0, "vol_decimal": 0.20 },
+                { "expiry_date": "2025-07-15", "strike": 110.0, "vol_decimal": 0.19 },
+                { "expiry_date": "2026-01-15", "strike": 90.0, "vol_decimal": 0.225 },
+                { "expiry_date": "2026-01-15", "strike": 100.0, "vol_decimal": 0.20 },
+                { "expiry_date": "2026-01-15", "strike": 110.0, "vol_decimal": 0.195 }
+            ],
+            "queries": [
+                { "expiry_date": "2026-01-15", "strike": 100.0 }
+            ]
+        }),
+    )
+    .await;
+    assert!(ah["avg_error"].as_f64().expect("avg_error") < 0.05);
+
+    // 4. evaluate_swaption_vol_surface (ATM matrix + SABR cube)
+    let sw_vol = run_contract(
+        &app,
+        220,
+        "evaluate_swaption_vol_surface",
+        json!({
+            "evaluation_date": "2025-01-15",
+            "option_tenors": ["1Y", "2Y"],
+            "swap_tenors": ["2Y", "5Y"],
+            "atm_vol_matrix": [
+                [0.25, 0.24],
+                [0.23, 0.22]
+            ],
+            "sabr_cube": {
+                "discount_curve": {
+                    "type": "flat",
+                    "evaluation_date": "2025-01-15",
+                    "rate_decimal": 0.04
+                },
+                "strike_spreads": [-0.01, 0.0, 0.01],
+                "vol_spreads_matrix": [
+                    [0.02, 0.0, 0.015],
+                    [0.018, 0.0, 0.012],
+                    [0.015, 0.0, 0.01],
+                    [0.014, 0.0, 0.01]
+                ],
+                "fixed_beta": 0.5
+            },
+            "queries": [
+                { "option_tenor": "1Y", "swap_tenor": "5Y" }
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(sw_vol["sabr_cube_calibrated"], json!(true));
+
+    // 5. strip_capfloor_vol
+    let cf_vol = run_contract(
+        &app,
+        230,
+        "strip_capfloor_vol",
+        json!({
+            "evaluation_date": "2025-01-15",
+            "option_tenors": ["1Y", "2Y", "3Y"],
+            "strikes": [0.02, 0.04, 0.06],
+            "vol_matrix": [
+                [0.24, 0.20, 0.22],
+                [0.23, 0.195, 0.215],
+                [0.22, 0.19, 0.21]
+            ],
+            "discount_curve": {
+                "type": "flat",
+                "evaluation_date": "2025-01-15",
+                "rate_decimal": 0.04
+            },
+            "queries": [
+                { "tenor": "1Y", "strike": 0.04 },
+                { "tenor": "2Y", "strike": 0.04 }
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(cf_vol["optionlets_stripped"], json!(true));
+    assert!(
+        cf_vol["points"][0]["stripped_optionlet_vol"]
+            .as_f64()
+            .is_some()
+    );
+
+    // 6. price_stochastic_vol_option (Heston, Bates, JumpDiffusion, CEV, RoughHeston, SABR FD)
+    for (idx, spec) in [
+        json!({ "model": "heston", "v0": 0.04, "kappa": 1.5, "theta": 0.04, "sigma": 0.3, "rho": -0.6, "engine": "analytic" }),
+        json!({ "model": "bates", "v0": 0.04, "kappa": 1.5, "theta": 0.04, "sigma": 0.3, "rho": -0.6, "lambda": 0.5, "nu": -0.05, "delta": 0.15, "engine": "analytic" }),
+        json!({ "model": "jump_diffusion", "vol_decimal": 0.20, "jump_intensity": 0.5, "jump_mean": -0.05, "jump_vol": 0.15 }),
+        json!({ "model": "cev", "alpha": 0.20, "beta": 0.85, "engine": "analytic" }),
+        json!({ "model": "rough_heston", "v0": 0.04, "kappa": 1.5, "theta": 0.04, "sigma": 0.3, "rho": -0.6, "hurst": 0.12 }),
+        json!({ "model": "sabr_fd", "alpha": 0.20, "beta": 0.5, "nu": 0.3, "rho": -0.2, "t_grid": 20, "f_grid": 80, "x_grid": 20 }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let out = run_contract(
+            &app,
+            240 + idx as u64,
+            "price_stochastic_vol_option",
+            json!({
+                "spot": 100.0,
+                "strike": 100.0,
+                "evaluation_date": "2025-01-15",
+                "expiry_date": "2026-01-15",
+                "rate_decimal": 0.04,
+                "dividend_yield_decimal": 0.01,
+                "option_type": "call",
+                "spec": spec
+            }),
+        )
+        .await;
+        assert!(out["npv"].as_f64().expect("npv") > 0.0);
+    }
+
+    // 7. price_basket_option (Stulz, Deng-Li-Zhou, Choi, MC American)
+    let two_assets = json!([
+        { "spot": 100.0, "dividend_yield_decimal": 0.01, "vol_decimal": 0.20 },
+        { "spot": 100.0, "dividend_yield_decimal": 0.02, "vol_decimal": 0.25 }
+    ]);
+    let corr2 = json!([[1.0, 0.5], [0.5, 1.0]]);
+    for (idx, (payoff, exercise, engine, strike)) in [
+        ("max", "european", "stulz", 100.0),
+        ("spread", "european", "deng_li_zhou", 2.0),
+        ("average", "european", "choi", 100.0),
+        ("max", "american", "monte_carlo", 100.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let out = run_contract(
+            &app,
+            250 + idx as u64,
+            "price_basket_option",
+            json!({
+                "evaluation_date": "2025-01-15",
+                "expiry_date": "2026-01-15",
+                "rate_decimal": 0.04,
+                "option_type": "call",
+                "exercise": exercise,
+                "payoff_type": payoff,
+                "strike": strike,
+                "assets": two_assets,
+                "correlation_matrix": corr2,
+                "engine": engine,
+                "num_paths": 1000,
+                "time_steps": 10
+            }),
+        )
+        .await;
+        assert!(out["npv"].as_f64().expect("npv") > 0.0);
+    }
+
+    // 8. price_advanced_barrier_option (all 5 styles)
+    for (idx, spec) in [
+        json!({ "barrier_style": "double_barrier", "strike": 100.0, "barrier_type": "knock_out", "barrier_lo": 80.0, "barrier_hi": 130.0 }),
+        json!({ "barrier_style": "soft_barrier", "strike": 100.0, "barrier_type": "down_out", "barrier_lo": 75.0, "barrier_hi": 85.0 }),
+        json!({ "barrier_style": "partial_time_barrier", "strike": 100.0, "barrier_type": "down_out", "barrier_range": "start", "barrier_level": 80.0, "cover_event_date": "2025-07-15" }),
+        json!({ "barrier_style": "two_asset_barrier", "strike": 100.0, "barrier_type": "down_out", "barrier_level": 80.0, "spot2": 100.0, "vol2_decimal": 0.25, "correlation": 0.4 }),
+        json!({ "barrier_style": "binary_barrier", "strike": 100.0, "barrier_type": "up_in", "barrier_level": 115.0, "cash_payoff": 10.0, "payoff_style": "cash_or_nothing" }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let out = run_contract(
+            &app,
+            260 + idx as u64,
+            "price_advanced_barrier_option",
+            json!({
+                "spot": 100.0,
+                "evaluation_date": "2025-01-15",
+                "expiry_date": "2026-01-15",
+                "rate_decimal": 0.04,
+                "dividend_yield_decimal": 0.01,
+                "vol_decimal": 0.20,
+                "option_type": "call",
+                "spec": spec
+            }),
+        )
+        .await;
+        assert!(out["npv"].as_f64().expect("npv") > 0.0);
+    }
+
+    // 9. price_multi_exotic_option (10 exotic structures)
+    for (idx, spec) in [
+        json!({ "exotic_style": "quanto", "spot": 100.0, "strike": 100.0, "rate_decimal": 0.04, "foreign_rate_decimal": 0.02, "vol_decimal": 0.20, "fx_vol_decimal": 0.12, "correlation": 0.3, "option_type": "call", "expiry_date": "2026-01-15" }),
+        json!({ "exotic_style": "cliquet", "spot": 100.0, "moneyness": 1.0, "reset_dates": ["2025-04-15", "2025-07-15", "2025-10-15"], "rate_decimal": 0.04, "vol_decimal": 0.20, "option_type": "call", "expiry_date": "2026-01-15" }),
+        json!({ "exotic_style": "forward_start", "spot": 100.0, "moneyness": 1.0, "reset_date": "2025-07-15", "expiry_date": "2026-01-15", "rate_decimal": 0.04, "vol_decimal": 0.20, "option_type": "call" }),
+        json!({ "exotic_style": "simple_chooser", "spot": 100.0, "strike": 100.0, "choosing_date": "2025-07-15", "expiry_date": "2026-01-15", "rate_decimal": 0.04, "vol_decimal": 0.20 }),
+        json!({ "exotic_style": "complex_chooser", "spot": 100.0, "call_strike": 105.0, "put_strike": 95.0, "choosing_date": "2025-07-15", "call_expiry_date": "2026-01-15", "put_expiry_date": "2026-04-15", "rate_decimal": 0.04, "vol_decimal": 0.20 }),
+        json!({ "exotic_style": "compound", "spot": 100.0, "mother_type": "call", "mother_strike": 5.0, "mother_expiry_date": "2025-07-15", "daughter_type": "call", "daughter_strike": 100.0, "daughter_expiry_date": "2026-01-15", "rate_decimal": 0.04, "vol_decimal": 0.20 }),
+        json!({ "exotic_style": "margrabe", "spot1": 100.0, "vol1_decimal": 0.20, "spot2": 100.0, "vol2_decimal": 0.25, "correlation": 0.4, "rate_decimal": 0.04, "expiry_date": "2026-01-15" }),
+        json!({ "exotic_style": "two_asset_correlation", "spot1": 100.0, "strike1": 100.0, "vol1_decimal": 0.20, "spot2": 100.0, "strike2": 95.0, "vol2_decimal": 0.25, "correlation": 0.5, "rate_decimal": 0.04, "option_type": "call", "expiry_date": "2026-01-15" }),
+        json!({ "exotic_style": "holder_extensible", "spot": 100.0, "strike": 100.0, "first_expiry_date": "2025-07-15", "second_strike": 105.0, "second_expiry_date": "2026-01-15", "extension_premium": 1.0, "rate_decimal": 0.04, "vol_decimal": 0.20, "option_type": "call" }),
+        json!({ "exotic_style": "writer_extensible", "spot": 100.0, "strike": 100.0, "first_expiry_date": "2025-07-15", "second_strike": 105.0, "second_expiry_date": "2026-01-15", "rate_decimal": 0.04, "vol_decimal": 0.20, "option_type": "call" }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let out = run_contract(
+            &app,
+            270 + idx as u64,
+            "price_multi_exotic_option",
+            json!({
+                "evaluation_date": "2025-01-15",
+                "spec": spec
+            }),
+        )
+        .await;
+        assert!(out["npv"].as_f64().expect("npv") > 0.0);
+    }
+
+    // 10. price_swaption (Black, Bachelier, Hull-White Tree Bermudan)
+    for (idx, (ex_dates, model, vol, grid)) in [
+        (json!(["2026-01-15"]), "black", Some(0.22), 20),
+        (json!(["2026-01-15"]), "bachelier", Some(0.008), 20),
+        (
+            json!(["2026-01-15", "2027-01-15", "2028-01-15"]),
+            "hull_white_tree",
+            None,
+            25,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut args = json!({
+            "evaluation_date": "2025-01-15",
+            "exercise_dates": ex_dates,
+            "swap_start_date": "2026-01-19",
+            "swap_maturity_date": "2031-01-19",
+            "notional": 1_000_000.0,
+            "fixed_rate_decimal": 0.04,
+            "discount_curve": {
+                "type": "flat",
+                "evaluation_date": "2025-01-15",
+                "rate_decimal": 0.04
+            },
+            "model": model,
+            "grid_steps": grid
+        });
+        if let Some(v) = vol {
+            args.as_object_mut()
+                .expect("obj")
+                .insert("vol_decimal".into(), json!(v));
+        }
+        let out = run_contract(&app, 290 + idx as u64, "price_swaption", args).await;
+        assert!(out["npv"].as_f64().expect("npv") > 0.0);
+    }
+
+    // 11. price_capfloor (Black Cap + IV roundtrip, Bachelier Floor, Collar)
+    let cap_out = run_contract(
+        &app,
+        300,
+        "price_capfloor",
+        json!({
+            "evaluation_date": "2025-01-15",
+            "start_date": "2025-01-17",
+            "maturity_date": "2028-01-17",
+            "notional": 1_000_000.0,
+            "cap_floor_type": "cap",
+            "cap_rate_decimal": 0.04,
+            "discount_curve": {
+                "type": "flat",
+                "evaluation_date": "2025-01-15",
+                "rate_decimal": 0.04
+            },
+            "vol_decimal": 0.22
+        }),
+    )
+    .await;
+    let cap_npv = cap_out["npv"].as_f64().expect("cap npv");
+    assert!(cap_npv > 0.0);
+
+    let iv_cap = run_contract(
+        &app,
+        301,
+        "price_capfloor",
+        json!({
+            "evaluation_date": "2025-01-15",
+            "start_date": "2025-01-17",
+            "maturity_date": "2028-01-17",
+            "notional": 1_000_000.0,
+            "cap_floor_type": "cap",
+            "cap_rate_decimal": 0.04,
+            "discount_curve": {
+                "type": "flat",
+                "evaluation_date": "2025-01-15",
+                "rate_decimal": 0.04
+            },
+            "vol_decimal": 0.15,
+            "target_price": cap_npv
+        }),
+    )
+    .await;
+    let recovered_vol = iv_cap["implied_vol_decimal"].as_f64().expect("iv");
+    assert!(
+        (recovered_vol - 0.22).abs() < 1e-4,
+        "Expected Cap IV ~0.22, got {recovered_vol}"
+    );
+
+    let collar_out = run_contract(
+        &app,
+        302,
+        "price_capfloor",
+        json!({
+            "evaluation_date": "2025-01-15",
+            "start_date": "2025-01-17",
+            "maturity_date": "2028-01-17",
+            "notional": 1_000_000.0,
+            "cap_floor_type": "collar",
+            "cap_rate_decimal": 0.05,
+            "floor_rate_decimal": 0.03,
+            "model": "bachelier",
+            "discount_curve": {
+                "type": "flat",
+                "evaluation_date": "2025-01-15",
+                "rate_decimal": 0.04
+            },
+            "vol_decimal": 0.008
+        }),
+    )
+    .await;
+    assert!(collar_out["optionlet_count"].as_u64().expect("count") > 0);
+}
+
+#[tokio::test]
+async fn market_data_resources_list_read_and_feed_tools_end_to_end() {
+    async fn read_json_resource(app: &axum::Router, id: u64, uri: &str) -> Value {
+        let (status, resp) = post_mcp(
+            app,
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "resources/read",
+                "params": { "uri": uri }
+            }),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "read_resource({uri}): {resp}");
+        assert!(resp.get("error").is_none(), "read_resource error: {resp}");
+        let contents = resp["result"]["contents"]
+            .as_array()
+            .expect("contents array");
+        assert_eq!(contents.len(), 1);
+        assert_eq!(contents[0]["mimeType"], json!("application/json"));
+        let text = contents[0]["text"].as_str().expect("resource text");
+        serde_json::from_str(text).expect("valid JSON resource payload")
+    }
+
+    let app = test_app(HttpConfig {
+        gateway_secret: None,
+        rate_limit_rpm: None,
+        allowed_hosts: Some(vec!["*".to_string()]),
+        tool_mode: ToolExposureMode::default(),
+    });
+
+    // 1. Initialize advertises resources capability
+    let (init_status, init_resp) = post_mcp(
+        &app,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": { "name": "resource-test", "version": "0.1.0" }
+            }
+        }),
+        &[],
+    )
+    .await;
+    assert_eq!(init_status, StatusCode::OK);
+    assert!(
+        init_resp["result"]["capabilities"]["resources"].is_object(),
+        "Server must advertise resources capability: {init_resp}"
+    );
+
+    // 2. List all 9 simulated market resources
+    let (list_status, list_resp) = post_mcp(
+        &app,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "resources/list",
+            "params": {}
+        }),
+        &[],
+    )
+    .await;
+    assert_eq!(list_status, StatusCode::OK);
+    let resources = list_resp["result"]["resources"]
+        .as_array()
+        .expect("resources array");
+    assert_eq!(resources.len(), 9, "Expected 9 simulated market resources");
+
+    let mut uris = BTreeSet::new();
+    for res in resources {
+        assert_eq!(res["mimeType"], json!("application/json"));
+        uris.insert(res["uri"].as_str().expect("uri").to_string());
+    }
+    assert!(uris.contains("rustingale://market-data/sofr-curve/normal"));
+    assert!(uris.contains("rustingale://market-data/sofr-curve/inverted"));
+    assert!(uris.contains("rustingale://market-data/treasury-curve/normal"));
+    assert!(uris.contains("rustingale://market-data/equity-vol-surface/spx-sim"));
+    assert!(uris.contains("rustingale://market-data/swaption-vol-cube/usd-sim"));
+    assert!(uris.contains("rustingale://market-data/capfloor-vol-surface/usd-sim"));
+    assert!(uris.contains("rustingale://market-data/credit-spreads/ig-corp"));
+    assert!(uris.contains("rustingale://market-data/credit-spreads/hy-corp"));
+    assert!(uris.contains("rustingale://market-data/multi-asset/equity-basket"));
+
+    // Unknown URI returns JSON-RPC error
+    let (_, missing_resp) = post_mcp(
+        &app,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "resources/read",
+            "params": { "uri": "rustingale://market-data/nonexistent" }
+        }),
+        &[],
+    )
+    .await;
+    assert!(missing_resp.get("error").is_some());
+
+    // 3. Read resources and feed directly into execute_tool to verify arbitrage-freedom
+    let sofr_normal =
+        read_json_resource(&app, 10, "rustingale://market-data/sofr-curve/normal").await;
+    let yc_res = call_tool(
+        &app,
+        11,
+        "execute_tool",
+        json!({
+            "name": "bootstrap_yield_curve",
+            "arguments": sofr_normal["bootstrap_yield_curve"]
+        }),
+    )
+    .await;
+    assert_ne!(yc_res["isError"], json!(true), "sofr normal yc: {yc_res}");
+    let curve_id = yc_res["structuredContent"]["result"]["curve_id"]
+        .as_str()
+        .expect("curve_id")
+        .to_string();
+
+    let sofr_inv =
+        read_json_resource(&app, 12, "rustingale://market-data/sofr-curve/inverted").await;
+    let inv_res = call_tool(
+        &app,
+        13,
+        "execute_tool",
+        json!({
+            "name": "bootstrap_yield_curve",
+            "arguments": sofr_inv["bootstrap_yield_curve"]
+        }),
+    )
+    .await;
+    assert_ne!(
+        inv_res["isError"],
+        json!(true),
+        "sofr inverted yc: {inv_res}"
+    );
+
+    let treasury =
+        read_json_resource(&app, 14, "rustingale://market-data/treasury-curve/normal").await;
+    let mut bond_args = treasury["benchmark_bonds"][1].clone();
+    bond_args.as_object_mut().expect("obj").insert(
+        "discount_curve".into(),
+        json!({ "type": "cached", "curve_id": curve_id }),
+    );
+    let bond_res = call_tool(
+        &app,
+        15,
+        "execute_tool",
+        json!({
+            "name": "price_bond",
+            "arguments": bond_args
+        }),
+    )
+    .await;
+    assert_ne!(
+        bond_res["isError"],
+        json!(true),
+        "treasury bond: {bond_res}"
+    );
+
+    let ig_credit =
+        read_json_resource(&app, 16, "rustingale://market-data/credit-spreads/ig-corp").await;
+    let ig_res = call_tool(
+        &app,
+        17,
+        "execute_tool",
+        json!({
+            "name": "bootstrap_credit_curve",
+            "arguments": ig_credit["bootstrap_credit_curve"]
+        }),
+    )
+    .await;
+    assert_ne!(ig_res["isError"], json!(true), "ig credit: {ig_res}");
+
+    let hy_credit =
+        read_json_resource(&app, 18, "rustingale://market-data/credit-spreads/hy-corp").await;
+    let hy_res = call_tool(
+        &app,
+        19,
+        "execute_tool",
+        json!({
+            "name": "bootstrap_credit_curve",
+            "arguments": hy_credit["bootstrap_credit_curve"]
+        }),
+    )
+    .await;
+    assert_ne!(hy_res["isError"], json!(true), "hy credit: {hy_res}");
+
+    let eq_vol = read_json_resource(
+        &app,
+        20,
+        "rustingale://market-data/equity-vol-surface/spx-sim",
+    )
+    .await;
+    let bvs_res = call_tool(
+        &app,
+        21,
+        "execute_tool",
+        json!({
+            "name": "build_black_vol_surface",
+            "arguments": eq_vol["build_black_vol_surface"]
+        }),
+    )
+    .await;
+    assert_ne!(
+        bvs_res["isError"],
+        json!(true),
+        "spx black vol surface: {bvs_res}"
+    );
+    assert!(
+        bvs_res["structuredContent"]["result"]["points"][1]["local_vol"]
+            .as_f64()
+            .expect("dupire local_vol")
+            > 0.0
+    );
+
+    let ah_res = call_tool(
+        &app,
+        22,
+        "execute_tool",
+        json!({
+            "name": "calibrate_andreasen_huge_surface",
+            "arguments": eq_vol["calibrate_andreasen_huge_surface"]
+        }),
+    )
+    .await;
+    assert_ne!(
+        ah_res["isError"],
+        json!(true),
+        "spx andreasen-huge: {ah_res}"
+    );
+    assert!(
+        ah_res["structuredContent"]["result"]["avg_error"]
+            .as_f64()
+            .expect("avg_error")
+            < 0.05
+    );
+
+    let sw_cube = read_json_resource(
+        &app,
+        23,
+        "rustingale://market-data/swaption-vol-cube/usd-sim",
+    )
+    .await;
+    let sw_res = call_tool(
+        &app,
+        24,
+        "execute_tool",
+        json!({
+            "name": "evaluate_swaption_vol_surface",
+            "arguments": sw_cube["evaluate_swaption_vol_surface"]
+        }),
+    )
+    .await;
+    assert_ne!(
+        sw_res["isError"],
+        json!(true),
+        "swaption vol cube: {sw_res}"
+    );
+
+    let cf_surf = read_json_resource(
+        &app,
+        25,
+        "rustingale://market-data/capfloor-vol-surface/usd-sim",
+    )
+    .await;
+    let cf_res = call_tool(
+        &app,
+        26,
+        "execute_tool",
+        json!({
+            "name": "strip_capfloor_vol",
+            "arguments": cf_surf["strip_capfloor_vol"]
+        }),
+    )
+    .await;
+    assert_ne!(cf_res["isError"], json!(true), "capfloor strip: {cf_res}");
+    assert_eq!(
+        cf_res["structuredContent"]["result"]["optionlets_stripped"],
+        json!(true)
+    );
+
+    let basket = read_json_resource(
+        &app,
+        27,
+        "rustingale://market-data/multi-asset/equity-basket",
+    )
+    .await;
+    let basket_res = call_tool(
+        &app,
+        28,
+        "execute_tool",
+        json!({
+            "name": "price_basket_option",
+            "arguments": basket["price_basket_option"]
+        }),
+    )
+    .await;
+    assert_ne!(basket_res["isError"], json!(true), "basket: {basket_res}");
 }

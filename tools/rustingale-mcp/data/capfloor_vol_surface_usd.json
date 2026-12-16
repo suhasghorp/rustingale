@@ -1,0 +1,149 @@
+{
+  "metadata": {
+    "currency": "USD",
+    "evaluation_date": "2026-06-15",
+    "model": "Term-Consistent Parametric Cap/Floor Smile Matrix"
+  },
+  "strip_capfloor_vol": {
+    "currency": "USD",
+    "discount_curve": {
+      "currency": "USD",
+      "day_count": "Actual365Fixed",
+      "evaluation_date": "2026-06-15",
+      "instruments": [
+        {
+          "rate_decimal": 0.038013,
+          "tenor": "1M",
+          "type": "deposit"
+        },
+        {
+          "rate_decimal": 0.038095,
+          "tenor": "3M",
+          "type": "deposit"
+        },
+        {
+          "rate_decimal": 0.0383,
+          "tenor": "6M",
+          "type": "deposit"
+        },
+        {
+          "rate_decimal": 0.038569,
+          "tenor": "1Y",
+          "type": "swap"
+        },
+        {
+          "rate_decimal": 0.039581,
+          "tenor": "2Y",
+          "type": "swap"
+        },
+        {
+          "rate_decimal": 0.040724,
+          "tenor": "3Y",
+          "type": "swap"
+        },
+        {
+          "rate_decimal": 0.042633,
+          "tenor": "5Y",
+          "type": "swap"
+        },
+        {
+          "rate_decimal": 0.043868,
+          "tenor": "7Y",
+          "type": "swap"
+        },
+        {
+          "rate_decimal": 0.044862,
+          "tenor": "10Y",
+          "type": "swap"
+        },
+        {
+          "rate_decimal": 0.045747,
+          "tenor": "20Y",
+          "type": "swap"
+        },
+        {
+          "rate_decimal": 0.045918,
+          "tenor": "30Y",
+          "type": "swap"
+        }
+      ],
+      "interpolation": "MonotonicLogCubicDiscount",
+      "type": "bootstrapped"
+    },
+    "evaluation_date": "2026-06-15",
+    "option_tenors": [
+      "1Y",
+      "2Y",
+      "3Y",
+      "5Y",
+      "7Y",
+      "10Y"
+    ],
+    "queries": [
+      {
+        "strike": 0.04,
+        "tenor": "1Y"
+      },
+      {
+        "strike": 0.04,
+        "tenor": "3Y"
+      },
+      {
+        "strike": 0.05,
+        "tenor": "5Y"
+      }
+    ],
+    "strikes": [
+      0.02,
+      0.03,
+      0.04,
+      0.05,
+      0.06
+    ],
+    "vol_matrix": [
+      [
+        0.244412,
+        0.234792,
+        0.228772,
+        0.226352,
+        0.227532
+      ],
+      [
+        0.240341,
+        0.230721,
+        0.224701,
+        0.222281,
+        0.223461
+      ],
+      [
+        0.236752,
+        0.227132,
+        0.221112,
+        0.218692,
+        0.219872
+      ],
+      [
+        0.230232,
+        0.220612,
+        0.214592,
+        0.212172,
+        0.213352
+      ],
+      [
+        0.226183,
+        0.216563,
+        0.210543,
+        0.208123,
+        0.209303
+      ],
+      [
+        0.223601,
+        0.213981,
+        0.207961,
+        0.205541,
+        0.206721
+      ]
+    ],
+    "vol_type": "shifted_lognormal"
+  }
+}

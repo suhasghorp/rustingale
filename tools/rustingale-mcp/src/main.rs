@@ -14,7 +14,7 @@ use tracing_subscriber::EnvFilter;
 
 use rustingale_mcp::cache::CurveCache;
 use rustingale_mcp::http::{HttpConfig, build_router};
-use rustingale_mcp::server::RustingaleMcpServer;
+use rustingale_mcp::server::{RustingaleMcpServer, ToolExposureMode};
 
 fn parse_env_usize(key: &str, default: usize) -> usize {
     env::var(key)
@@ -87,9 +87,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     ));
     let semaphore = Arc::new(Semaphore::new(max_jobs));
 
+    let tool_mode = ToolExposureMode::from_env();
+
     if is_stdio {
-        tracing::info!("Starting rustingale-mcp in stdio mode");
-        let server = RustingaleMcpServer::new(cache, semaphore);
+        tracing::info!(
+            mode = tool_mode.as_str(),
+            "Starting rustingale-mcp in stdio mode"
+        );
+        let server = RustingaleMcpServer::with_mode(cache, semaphore, tool_mode);
         let running = server.serve(stdio()).await?;
         running.waiting().await?;
         return Ok(());
@@ -105,12 +110,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let config = HttpConfig::from_env();
+    let mode_label = config.tool_mode.as_str();
     let host = env::var("HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
     let addr: SocketAddr = format!("{host}:{port}").parse()?;
 
     let app = build_router(&cache, &semaphore, config);
     let listener = TcpListener::bind(addr).await?;
-    tracing::info!("rustingale-mcp listening on http://{addr} (/mcp, /healthz)");
+    tracing::info!(
+        mode = mode_label,
+        "rustingale-mcp listening on http://{addr} (/mcp, /mcp/all, /mcp/hybrid, /mcp/lazy, /healthz)"
+    );
 
     axum::serve(
         listener,

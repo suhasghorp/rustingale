@@ -18,15 +18,15 @@ use rmcp::transport::streamable_http_server::{
 use serde::Serialize;
 use subtle::ConstantTimeEq;
 use tokio::sync::Semaphore;
-use tower_http::trace::TraceLayer;
 use tower_governor::{
     GovernorError, GovernorLayer,
     governor::GovernorConfigBuilder,
     key_extractor::{KeyExtractor, SmartIpKeyExtractor},
 };
+use tower_http::trace::TraceLayer;
 
 use crate::cache::CurveCache;
-use crate::server::RustingaleMcpServer;
+use crate::server::{RustingaleMcpServer, ToolExposureMode};
 
 /// HTTP server security and transport configuration.
 #[derive(Debug, Clone, Default)]
@@ -37,10 +37,12 @@ pub struct HttpConfig {
     pub rate_limit_rpm: Option<u64>,
     /// Optional `Host` header allowlist; `Some(vec!["*"])` disables host validation.
     pub allowed_hosts: Option<Vec<String>>,
+    /// Default tool exposure mode served at `/mcp` (reads `MCP_TOOL_MODE`, defaulting to `Lazy`).
+    pub tool_mode: ToolExposureMode,
 }
 
 impl HttpConfig {
-    /// Loads HTTP settings from `MCP_GATEWAY_SECRET`, `MCP_RATE_LIMIT_RPM`, and `MCP_ALLOWED_HOSTS`.
+    /// Loads HTTP settings from `MCP_GATEWAY_SECRET`, `MCP_RATE_LIMIT_RPM`, `MCP_ALLOWED_HOSTS`, and `MCP_TOOL_MODE`.
     pub fn from_env() -> Self {
         let gateway_secret = env::var("MCP_GATEWAY_SECRET")
             .ok()
@@ -63,6 +65,7 @@ impl HttpConfig {
             gateway_secret,
             rate_limit_rpm,
             allowed_hosts,
+            tool_mode: ToolExposureMode::from_env(),
         }
     }
 }
@@ -151,7 +154,28 @@ impl KeyExtractor for ClientIdentityKeyExtractor {
     }
 }
 
-/// Builds the Axum router with `/healthz`, stateless Streamable HTTP `/mcp`, and optional guards.
+fn make_mcp_service(
+    cache: &Arc<CurveCache>,
+    compute_semaphore: &Arc<Semaphore>,
+    mcp_config: StreamableHttpServerConfig,
+    mode: ToolExposureMode,
+) -> StreamableHttpService<RustingaleMcpServer, LocalSessionManager> {
+    let factory_cache = Arc::clone(cache);
+    let factory_sem = Arc::clone(compute_semaphore);
+    StreamableHttpService::new(
+        move || {
+            Ok(RustingaleMcpServer::with_mode(
+                Arc::clone(&factory_cache),
+                Arc::clone(&factory_sem),
+                mode,
+            ))
+        },
+        Arc::new(LocalSessionManager::default()),
+        mcp_config,
+    )
+}
+
+/// Builds the Axum router with `/healthz`, `/mcp`, `/mcp/all`, `/mcp/hybrid`, `/mcp/lazy`, and optional guards.
 pub fn build_router(
     cache: &Arc<CurveCache>,
     compute_semaphore: &Arc<Semaphore>,
@@ -170,20 +194,32 @@ pub fn build_router(
         }
     }
 
-    let factory_cache = Arc::clone(cache);
-    let factory_sem = Arc::clone(compute_semaphore);
-    let mcp_service = StreamableHttpService::new(
-        move || {
-            Ok(RustingaleMcpServer::new(
-                Arc::clone(&factory_cache),
-                Arc::clone(&factory_sem),
-            ))
-        },
-        Arc::new(LocalSessionManager::default()),
-        mcp_config,
+    let default_service = make_mcp_service(
+        cache,
+        compute_semaphore,
+        mcp_config.clone(),
+        config.tool_mode,
     );
+    let all_service = make_mcp_service(
+        cache,
+        compute_semaphore,
+        mcp_config.clone(),
+        ToolExposureMode::All,
+    );
+    let hybrid_service = make_mcp_service(
+        cache,
+        compute_semaphore,
+        mcp_config.clone(),
+        ToolExposureMode::Hybrid,
+    );
+    let lazy_service =
+        make_mcp_service(cache, compute_semaphore, mcp_config, ToolExposureMode::Lazy);
 
-    let mut mcp_router = Router::new().nest_service("/mcp", mcp_service);
+    let mut mcp_router = Router::new()
+        .nest_service("/mcp/all", all_service)
+        .nest_service("/mcp/hybrid", hybrid_service)
+        .nest_service("/mcp/lazy", lazy_service)
+        .nest_service("/mcp", default_service);
 
     if let Some(rpm) = config.rate_limit_rpm {
         let period_ms = (60_000 / rpm.max(1)).max(1);

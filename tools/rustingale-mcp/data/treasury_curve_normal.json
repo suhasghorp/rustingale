@@ -1,0 +1,107 @@
+{
+  "benchmark_bonds": [
+    {
+      "bond_type": "fixed",
+      "coupon_rate_decimal": 0.038034,
+      "day_count": "ActualActualISDA",
+      "frequency": "Semiannual",
+      "issue_date": "2026-06-15",
+      "maturity_date": "2028-06-15",
+      "settlement_date": "2026-06-17"
+    },
+    {
+      "bond_type": "fixed",
+      "coupon_rate_decimal": 0.040641,
+      "day_count": "ActualActualISDA",
+      "frequency": "Semiannual",
+      "issue_date": "2026-06-15",
+      "maturity_date": "2031-06-15",
+      "settlement_date": "2026-06-17"
+    },
+    {
+      "bond_type": "fixed",
+      "coupon_rate_decimal": 0.042748,
+      "day_count": "ActualActualISDA",
+      "frequency": "Semiannual",
+      "issue_date": "2026-06-15",
+      "maturity_date": "2036-06-15",
+      "settlement_date": "2026-06-17"
+    }
+  ],
+  "bootstrap_yield_curve": {
+    "currency": "USD",
+    "day_count": "ActualActualISDA",
+    "evaluation_date": "2026-06-15",
+    "instruments": [
+      {
+        "rate_decimal": 0.03703,
+        "tenor": "1M",
+        "type": "deposit"
+      },
+      {
+        "rate_decimal": 0.03713,
+        "tenor": "3M",
+        "type": "deposit"
+      },
+      {
+        "rate_decimal": 0.037338,
+        "tenor": "6M",
+        "type": "deposit"
+      },
+      {
+        "rate_decimal": 0.037571,
+        "tenor": "1Y",
+        "type": "swap"
+      },
+      {
+        "rate_decimal": 0.038394,
+        "tenor": "2Y",
+        "type": "swap"
+      },
+      {
+        "rate_decimal": 0.039327,
+        "tenor": "3Y",
+        "type": "swap"
+      },
+      {
+        "rate_decimal": 0.040925,
+        "tenor": "5Y",
+        "type": "swap"
+      },
+      {
+        "rate_decimal": 0.041998,
+        "tenor": "7Y",
+        "type": "swap"
+      },
+      {
+        "rate_decimal": 0.042898,
+        "tenor": "10Y",
+        "type": "swap"
+      },
+      {
+        "rate_decimal": 0.043742,
+        "tenor": "20Y",
+        "type": "swap"
+      },
+      {
+        "rate_decimal": 0.04391,
+        "tenor": "30Y",
+        "type": "swap"
+      }
+    ],
+    "interpolation": "MonotonicLogCubicDiscount",
+    "output_tenors": [
+      "3M",
+      "1Y",
+      "2Y",
+      "5Y",
+      "10Y",
+      "30Y"
+    ]
+  },
+  "metadata": {
+    "evaluation_date": "2026-06-15",
+    "model": "Nelson-Siegel-Svensson (1994)",
+    "regime": "treasury-normal"
+  }
+}

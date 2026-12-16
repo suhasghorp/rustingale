@@ -1,0 +1,75 @@
+{
+  "metadata": {
+    "basket_name": "GLOBAL-EQ-4",
+    "cholesky_verified": true,
+    "factor_loadings": [
+      0.85,
+      0.88,
+      0.78,
+      0.65
+    ],
+    "model": "1-Factor Positive-Definite Correlation Basket"
+  },
+  "price_basket_option": {
+    "assets": [
+      {
+        "dividend_yield_decimal": 0.015,
+        "spot": 100.0,
+        "vol_decimal": 0.18,
+        "weight": 0.35
+      },
+      {
+        "dividend_yield_decimal": 0.008,
+        "spot": 100.0,
+        "vol_decimal": 0.23,
+        "weight": 0.3
+      },
+      {
+        "dividend_yield_decimal": 0.028,
+        "spot": 100.0,
+        "vol_decimal": 0.2,
+        "weight": 0.2
+      },
+      {
+        "dividend_yield_decimal": 0.018,
+        "spot": 100.0,
+        "vol_decimal": 0.21,
+        "weight": 0.15
+      }
+    ],
+    "correlation_matrix": [
+      [
+        1.0,
+        0.748,
+        0.663,
+        0.5525
+      ],
+      [
+        0.748,
+        1.0,
+        0.6864,
+        0.572
+      ],
+      [
+        0.663,
+        0.6864,
+        1.0,
+        0.507
+      ],
+      [
+        0.5525,
+        0.572,
+        0.507,
+        1.0
+      ]
+    ],
+    "engine": "choi",
+    "evaluation_date": "2026-06-15",
+    "exercise": "european",
+    "expiry_date": "2027-06-15",
+    "option_type": "call",
+    "payoff_type": "average",
+    "rate_decimal": 0.045,
+    "strike": 100.0
+  }
+}
