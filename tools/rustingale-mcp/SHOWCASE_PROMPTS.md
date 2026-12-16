@@ -1,0 +1,161 @@
+# Rustingale MCP Showcase Prompts
+
+Ready-to-run prompts that demonstrate Rustingale's native Rust quantitative finance engines together with the **9 embedded simulated market-data MCP Resources** and **Lazy Tool Discovery** (`search_tools` → `describe_tool` → `execute_tool`).
+
+For the full mathematical specification, literature references, and parameter calibration details behind the simulated datasets, see [SIMULATED_MARKET_DATA.md](SIMULATED_MARKET_DATA.md).
+
+---
+
+## Architecture & Context-Efficiency Highlights
+
+- **Lazy Exposure by Default (`/mcp`):** `rustingale-mcp` serves on `http://localhost:8080/mcp` in `lazy` mode by default, exposing only 3 compact meta-tools (`search_tools`, `describe_tool`, `execute_tool`) up front while keeping all **19 quantitative finance tools** one lookup away. Additional endpoints (`/mcp/all`, `/mcp/hybrid`, `/mcp/lazy`, and `/healthz`) remain available for clients that prefer eager schemas.
+- **Tool-Agnostic Prompts:** None of the prompts below hardcode MCP tool names. The LLM autonomously discovers the embedded market-data resources, searches the Rustingale catalog (`curves`, `credit`, `equity`, `fixed_income`, `rates`, `schedules`, `volatility`), inspects exact JSON schemas via `describe_tool`, and chains tool calls together.
+- **In-Process Curve Caching:** Bootstrapping a yield curve (`bootstrap_yield_curve`) returns a cached `curve_id` that subsequent swaps, bonds, swaptions, caps/floors, and CDS hazard-rate bootstraps reuse without re-bootstrapping or resending market quotes over the wire.
+- **Native Rust Performance:** Multi-curve bootstrapping, Andreasen-Huge local-volatility calibration, Heston/Bates/SABR option pricing, caplet stripping, hazard-rate bootstrapping, and multi-asset correlation pricing execute in milliseconds without Python/C++ FFI overhead.
+
+---
+
+## Embedded Market-Data Resources (`rustingale://market-data/...`)
+
+All 9 JSON payloads are embedded directly into the `rustingale-mcp` server binary and exposed via standard MCP `resources/list` and `resources/read`:
+
+| Resource URI | Dataset Summary | Primary Quantitative Model / Source |
+| :--- | :--- | :--- |
+| `rustingale://market-data/sofr-curve/normal` | USD SOFR deposits & OIS/swap quotes (normal upward-sloping regime) | Nelson-Siegel-Svensson (1994) |
+| `rustingale://market-data/sofr-curve/inverted` | USD SOFR deposits & OIS/swap quotes (tightening/inverted regime) | Nelson-Siegel-Svensson (1994) |
+| `rustingale://market-data/treasury-curve/normal` | US Treasury curve quotes + 2Y/5Y/10Y fixed-rate benchmark bond payloads | Nelson-Siegel-Svensson (1994) |
+| `rustingale://market-data/equity-vol-surface/spx-sim` | Simulated SPX option chain (bid/mid/ask) & implied volatility matrix | Heston (1993) stochastic volatility |
+| `rustingale://market-data/swaption-vol-cube/usd-sim` | USD swaption ATM matrix & arbitrage-free SABR smile spreads | No-Arbitrage SABR (Doust 2012) |
+| `rustingale://market-data/capfloor-vol-surface/usd-sim` | USD cap/floor term implied volatility surface (1Y–10Y × 2%–6%) | Term-consistent forward caplet variance |
+| `rustingale://market-data/credit-spreads/ig-corp` | Investment Grade corporate par CDS spreads (1Y–10Y bps, $R=40\%$) | Duffie-Singleton hazard-rate curve |
+| `rustingale://market-data/credit-spreads/hy-corp` | High Yield corporate par CDS spreads (1Y–10Y bps, $R=40\%$) | Duffie-Singleton hazard-rate curve |
+| `rustingale://market-data/multi-asset/equity-basket` | Global 4-asset equity basket parameters & PD correlation matrix | Cholesky-verified PD correlation matrix |
+
+---
+
+## Prompt 1: Flagship Multi-Asset Desk Showcase (Full Stack)
+
+### Prompt
+```text
+Using the simulated market data resources available on the Rustingale MCP server, run a cross-asset pricing and risk briefing:
+
+1. Rates & Regime Comparison: Bootstrap both the normal and inverted USD SOFR curves, then price a 5Y $10M par-like payer swap (paying 4.25% fixed vs. SOFR) under both regimes and compare NPV, fair swap rate, and DV01/basis-point sensitivity.
+2. Equity Volatility Surface & Stochastic Vol: Load the simulated SPX option chain, calibrate an arbitrage-free Andreasen-Huge local volatility surface from the option quotes, and compare a 1Y ATM and 90%-strike put priced under Black-Scholes vs. Heston stochastic volatility using the dataset's underlying parameters.
+3. Rates Volatility & Options: Strip caplet volatilities from the USD cap/floor term vol surface, evaluate the USD swaption SABR vol cube at 1Yx5Y and 5Yx5Y (ATM and +/-100 bps), and price a 1Yx5Y ATM payer swaption alongside a 5Y 4.5% USD interest rate cap.
+4. Credit Risk: Bootstrap both the Investment Grade and High Yield corporate credit curves against the normal SOFR curve, and compare 5Y survival probabilities and hazard rates.
+5. Multi-Asset Exotics: Load the 4-asset global equity basket and correlation matrix, and price a 1Y ATM equal-weight basket call option.
+
+Present the results in a concise executive summary table with key Greeks/risk metrics and call out any notable regime or model differences.
+```
+
+### Why This Works So Well
+- **Resources Used:** `sofr-curve/normal`, `sofr-curve/inverted`, `equity-vol-surface/spx-sim`, `capfloor-vol-surface/usd-sim`, `swaption-vol-cube/usd-sim`, `credit-spreads/ig-corp`, `credit-spreads/hy-corp`, `multi-asset/equity-basket`.
+- **Expected Rustingale Tool Chain:**
+  `bootstrap_yield_curve` → `price_interest_rate_swap` → `calibrate_andreasen_huge_surface` → `price_vanilla_option` & `price_stochastic_vol_option` → `strip_capfloor_vol` → `evaluate_swaption_vol_surface` → `price_swaption` & `price_capfloor` → `bootstrap_credit_curve` → `price_basket_option`.
+- **Quant & Analytical Highlights:** Exercises every major asset class in Rustingale in one workflow—dual-regime discounting, arbitrage-free local-vol calibration vs. Heston skew pricing on downside puts, forward optionlet stripping, SABR smile interpolation, ISDA-style credit bootstrapping, and correlated multi-asset pricing.
+- **Context & Speed Advantage:** In lazy mode, the client discovers schemas on the fly without pre-loading 19 verbose tool definitions, while cached `curve_id` handles let the swap, swaption, cap, and CDS calls share bootstrapped discount curves in microseconds.
+
+---
+
+## Prompt 2: Equity Volatility Surface & Exotic Pricing Showcase
+
+### Prompt
+```text
+Inspect the simulated SPX equity volatility surface and multi-asset basket resources on the Rustingale MCP server, then:
+
+1. Build a Black variance surface and calibrate an Andreasen-Huge arbitrage-free volatility interpolation surface from the simulated SPX option chain, reporting calibration fit across strikes and maturities.
+2. Price a 1Y 100%-strike up-and-out call (barrier at 120% of spot) and a 1Y Heston stochastic-vol call using the SPX dataset parameters, and compare them against a vanilla Black-Scholes call.
+3. Using the 4-asset equity basket resource, price both an ATM basket call and a multi-asset/worst-of exotic payoff, and explain how correlation drives the value difference.
+```
+
+### Why This Works So Well
+- **Resources Used:** `equity-vol-surface/spx-sim`, `multi-asset/equity-basket`.
+- **Expected Rustingale Tool Chain:**
+  `build_black_vol_surface` → `calibrate_andreasen_huge_surface` → `price_vanilla_option` → `price_exotic_option` (or `price_advanced_barrier_option`) → `price_stochastic_vol_option` → `price_basket_option` & `price_multi_exotic_option`.
+- **Quant & Analytical Highlights:** Showcases non-parametric volatility calibration (Andreasen-Huge) vs. Black variance surfaces (Dupire local vol), path-dependent barrier pricing, stochastic-volatility smiles (Heston), and how multi-asset dispersion changes basket vs. worst-of/correlation payoffs.
+
+---
+
+## Prompt 3: Fixed Income, Rates Vol & Credit Stress-Test Showcase
+
+### Prompt
+```text
+Using the simulated SOFR (normal vs. inverted), US Treasury, USD swaption/cap-floor vol, and IG/HY credit spread resources on the Rustingale MCP server:
+
+1. Bootstrap the US Treasury curve and price the 2Y, 5Y, and 10Y benchmark Treasury bonds (clean/dirty price, yield, and duration/convexity).
+2. Compare the 1Y-10Y discount factors and forward rates between the normal and inverted SOFR regimes, and measure the valuation impact on a 5Y interest rate cap and a 2Yx5Y payer swaption.
+3. Bootstrap the IG and HY CDS curves and report the implied 1Y, 3Y, 5Y, and 10Y cumulative default probabilities for each credit tier.
+```
+
+### Why This Works So Well
+- **Resources Used:** `treasury-curve/normal`, `sofr-curve/normal`, `sofr-curve/inverted`, `capfloor-vol-surface/usd-sim`, `swaption-vol-cube/usd-sim`, `credit-spreads/ig-corp`, `credit-spreads/hy-corp`.
+- **Expected Rustingale Tool Chain:**
+  `bootstrap_yield_curve` → `price_bond` → `strip_capfloor_vol` → `evaluate_swaption_vol_surface` → `price_capfloor` & `price_swaption` → `bootstrap_credit_curve`.
+- **Quant & Analytical Highlights:** Combines deterministic Treasury bond analytics (accrued interest, YTM, modified/Macaulay duration, convexity, DV01) with rates-volatility regime shifts (normal vs. inverted SOFR forwards driving caplet/swaption optionality) and credit term structures.
+
+---
+
+## Prompt 4: Portfolio Unilateral CVA Showcase (Exact Swaption-Replicated Exposure)
+
+### Prompt
+```text
+Using the simulated market data resources on the Rustingale MCP server, run a counterparty credit risk and unilateral CVA analysis for a $25M 5-year USD payer interest rate swap (paying 4.25% fixed vs. SOFR) facing two alternative counterparties: an Investment Grade (IG) bank and a High Yield (HY) corporate.
+
+1. Market Setup: Bootstrap the normal USD SOFR curve, and bootstrap both the IG and HY corporate CDS curves against it to extract survival probabilities S(t_i), marginal default probabilities delta_PD_i = S(t_{i-1}) - S(t_i), and recovery rate (R = 40%) at annual grid dates t_i in {1Y, 2Y, 3Y, 4Y}.
+2. Base Valuation: Price the 5Y $25M payer swap on the normal SOFR curve to establish current mark-to-market (MtM) and fair swap rate.
+3. Discounted Expected Positive Exposure (EPE) Profile: Using the exact swaption-replication identity—where discounted expected positive exposure at each future date t_i equals the value of a European payer swaption expiring at t_i into the remaining (5 - t_i)-year swap struck at 4.25%—evaluate the USD swaption SABR volatility cube and price the 1Yx4Y, 2Yx3Y, 3Yx2Y, and 4Yx1Y payer swaptions.
+4. Unilateral CVA Calculation: Combine the discounted EPE profile with the bootstrapped IG and HY marginal default probabilities to compute unilateral CVA:
+   CVA = (1 - R) * sum_i [ SwaptionPV(t_i, 5 - t_i, K) * (S(t_{i-1}) - S(t_i)) ]
+   Report CVA in USD, as a percentage of notional, and as a running credit spread charge (bps/yr) for both IG and HY counterparties.
+5. Regime Stress (Wrong-Way Risk): Re-bootstrap using the inverted SOFR curve, reprice the swap, and discuss how a curve-inversion shock changes MtM exposure and counterparty CVA.
+
+Present the exposure profile (1Y-4Y), survival curve comparison, and final IG vs. HY CVA summary in clean tables.
+```
+
+### Why This Works So Well
+- **Resources Used:** `sofr-curve/normal`, `sofr-curve/inverted`, `swaption-vol-cube/usd-sim`, `credit-spreads/ig-corp`, `credit-spreads/hy-corp`.
+- **Expected Rustingale Tool Chain:**
+  `bootstrap_yield_curve` → `bootstrap_credit_curve` → `price_interest_rate_swap` → `evaluate_swaption_vol_surface` → `price_swaption` (repeated across $1\text{Y}\times4\text{Y}$, $2\text{Y}\times3\text{Y}$, $3\text{Y}\times2\text{Y}$, $4\text{Y}\times1\text{Y}$, plus normal vs. inverted curve stress).
+- **Quant & Analytical Highlights:** Uses an exact quantitative finance identity rather than an uncalibrated approximation—without wrong-way risk, a single-currency payer swap's discounted Expected Positive Exposure at $t_i$ is mathematically identical to a European payer swaption expiring at $t_i$ into the remaining tenor $(T - t_i)$ struck at the fixed coupon $K$:
+  $$\text{CVA} = (1 - R) \sum_{i} \text{SwaptionPV}(t_i, T - t_i, K) \cdot \left[S(t_{i-1}) - S(t_i)\right]$$
+  This lets the LLM build an institutional-grade CVA table directly from Rustingale's curve, SABR swaption, and CDS engines.
+
+---
+
+## Prompt 5: Multi-Asset Portfolio Stress-Test & 10-Day 99% VaR Showcase
+
+### Prompt
+```text
+Using the simulated market data resources on the Rustingale MCP server, construct and risk-analyze a cross-asset trading book consisting of:
+- Rates: $10M 5Y USD payer swap (4.25% fixed vs. SOFR) + $5M face value of the 10Y benchmark US Treasury bond
+- Equity Index: Long 1,000 contracts (or $5M notional equivalent) of a 1Y ATM SPX put option (using the simulated SPX vol surface)
+- Multi-Asset Equity: $5M notional of a 1Y ATM equal-weight call on the 4-asset global equity basket
+
+Perform the following analytics using Rustingale's pricing and curve engines:
+1. Base Portfolio Valuation & Greeks: Bootstrap the normal SOFR and Treasury curves, build the SPX volatility surface, and compute base MtM plus exact first-order sensitivities (DV01/duration for rates & bonds, Delta/Gamma/Vega for equity options).
+2. Parametric 10-Day 99% VaR: Using the exact Greeks returned by Rustingale, the 4-asset correlation matrix from the basket resource, and reasonable daily factor volatilities (e.g., 8 bps/day parallel rates, implied ATM vol for equities, 1.5 vol-pt/day vega), compute standalone component VaR by asset class, undiversified VaR, and diversified portfolio 10-day 99% VaR.
+3. Full-Revaluation Tail Stress Scenarios: Reprice every position from scratch in Rustingale under two severe scenarios:
+   - Scenario A (Curve Inversion Shock): Switch from the normal SOFR curve to the simulated inverted SOFR curve.
+   - Scenario B (Risk-Off Crash): -15% equity spot shock across SPX and the 4-asset basket, +5% absolute implied volatility shock, and a -50 bps Treasury/SOFR rally.
+
+Present a portfolio P&L attribution table comparing base MtM, parametric VaR, and full-revaluation stress P&L, highlighting where convexity (bond convexity + option Gamma/Vega) causes full revaluation to diverge from linear Delta/DV01 approximations.
+```
+
+### Why This Works So Well
+- **Resources Used:** `sofr-curve/normal`, `sofr-curve/inverted`, `treasury-curve/normal`, `equity-vol-surface/spx-sim`, `multi-asset/equity-basket`.
+- **Expected Rustingale Tool Chain:**
+  `bootstrap_yield_curve` → `price_interest_rate_swap` → `price_bond` → `build_black_vol_surface` → `price_vanilla_option` → `price_basket_option` (evaluated at base, curve-inverted, and risk-off shocked inputs).
+- **Quant & Analytical Highlights:** Bridges linear risk (parametric 10-day 99% VaR using exact analytical Greeks, DV01s, and the Cholesky-valid basket correlation matrix) with **exact full-revaluation stress testing**—demonstrating Rustingale's fast repricing speed and clearly surfacing second-order convexity, Gamma, and Vega effects during large tail shocks.
+
+---
+
+## Prompting & Customization Tips
+
+1. **Lazy vs. Eager MCP Endpoints:**
+   - Default `/mcp` (and `/mcp/lazy`) exposes `search_tools`, `describe_tool`, and `execute_tool`, minimizing context bloat when mixing Rustingale with other MCP servers.
+   - `/mcp/hybrid` exposes core curve/option/bond/swap tools eagerly alongside the discovery tools.
+   - `/mcp/all` exposes all 19 quantitative finance tools eagerly for clients that do not support multi-step schema lookup.
+2. **Follow-Up Variations You Can Ask Next:**
+   - *"Sweep the SABR vs. SVI smile parameters across strikes with `evaluate_smile_section` and inspect the risk-neutral implied density for butterfly arbitrage."* (uses `evaluate_smile_section`)
+   - *"Shift the inverted SOFR curve by +25 bps / -25 bps parallel and steepening twists to compute key-rate DV01s on the 5Y swap and 10Y Treasury."*
+   - *"Price a Bermudan callable swaption vs. its European counterparts using Hull-White 1-factor and check the early-exercise premium."*
