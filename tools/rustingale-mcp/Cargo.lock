@@ -1875,6 +1875,7 @@ dependencies = [
  "rustingale-math",
  "rustingale-methods",
  "rustingale-models",
+ "rustingale-ore",
  "rustingale-termstructures",
  "rustingale-time",
 ]
@@ -2021,6 +2022,23 @@ dependencies = [
  "rustingale-indexes",
  "rustingale-math",
  "rustingale-methods",
+ "rustingale-termstructures",
+ "rustingale-time",
+]
+
+[[package]]
+name = "rustingale-ore"
+version = "0.1.0"
+dependencies = [
+ "rustingale-cashflows",
+ "rustingale-core",
+ "rustingale-currencies",
+ "rustingale-engines",
+ "rustingale-indexes",
+ "rustingale-instruments",
+ "rustingale-math",
+ "rustingale-methods",
+ "rustingale-models",
  "rustingale-termstructures",
  "rustingale-time",
 ]

@@ -596,7 +596,7 @@ async fn lazy_mode_minimizes_tools_list_and_chains_search_describe_execute() {
     assert_ne!(search_res["isError"], json!(true));
     assert_eq!(
         search_res["structuredContent"]["total_catalog_tools"],
-        json!(19)
+        json!(21)
     );
     let matches = search_res["structuredContent"]["matches"]
         .as_array()
@@ -1351,7 +1351,7 @@ async fn market_data_resources_list_read_and_feed_tools_end_to_end() {
     let resources = list_resp["result"]["resources"]
         .as_array()
         .expect("resources array");
-    assert_eq!(resources.len(), 9, "Expected 9 simulated market resources");
+    assert_eq!(resources.len(), 10, "Expected 10 simulated market resources");
 
     let mut uris = BTreeSet::new();
     for res in resources {
@@ -1367,6 +1367,7 @@ async fn market_data_resources_list_read_and_feed_tools_end_to_end() {
     assert!(uris.contains("rustingale://market-data/credit-spreads/ig-corp"));
     assert!(uris.contains("rustingale://market-data/credit-spreads/hy-corp"));
     assert!(uris.contains("rustingale://market-data/multi-asset/equity-basket"));
+    assert!(uris.contains("rustingale://market-data/historical-scenarios/multi-asset-sim"));
 
     // Unknown URI returns JSON-RPC error
     let (_, missing_resp) = post_mcp(
@@ -1581,4 +1582,574 @@ async fn market_data_resources_list_read_and_feed_tools_end_to_end() {
     )
     .await;
     assert_ne!(basket_res["isError"], json!(true), "basket: {basket_res}");
+}
+
+#[tokio::test]
+async fn test_compute_portfolio_xva_contract_and_path_dependent_portfolio() {
+    let app = test_app(HttpConfig::default());
+    let _init = post_mcp(
+        &app,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": { "name": "xva-test", "version": "1.0.0" }
+            }
+        }),
+        &[],
+    )
+    .await;
+
+    // 1. Discover `compute_portfolio_xva` via search_tools
+    let search_res = call_tool(
+        &app,
+        2,
+        "search_tools",
+        json!({ "query": "epe ene cva portfolio", "category": "xva" }),
+    )
+    .await;
+    assert_ne!(search_res["isError"], json!(true), "search: {search_res}");
+    assert_eq!(
+        search_res["structuredContent"]["total_catalog_tools"],
+        json!(21)
+    );
+    let matches = search_res["structuredContent"]["matches"]
+        .as_array()
+        .expect("matches array");
+    assert!(
+        matches
+            .iter()
+            .any(|m| m["name"] == json!("compute_portfolio_xva")),
+        "compute_portfolio_xva missing from search results: {matches:?}"
+    );
+
+    // 2. Describe and compile JSON Schemas
+    let desc_res = call_tool(
+        &app,
+        3,
+        "describe_tool",
+        json!({ "name": "compute_portfolio_xva" }),
+    )
+    .await;
+    assert_ne!(desc_res["isError"], json!(true), "describe: {desc_res}");
+    let xva_in = jsonschema::validator_for(&desc_res["structuredContent"]["input_schema"])
+        .expect("valid input schema");
+    let xva_out = jsonschema::validator_for(&desc_res["structuredContent"]["output_schema"])
+        .expect("valid output schema");
+
+    // 3. Execute multi-asset portfolio containing vanilla + path-dependent instruments
+    let xva_args = json!({
+        "evaluation_date": "2025-01-15",
+        "base_currency": "USD",
+        "curves": [
+            {
+                "currency": "USD",
+                "discount_curve": {
+                    "type": "flat",
+                    "evaluation_date": "2025-01-15",
+                    "rate_decimal": 0.04
+                },
+                "lgm_sigma": 0.012,
+                "lgm_kappa": 0.02
+            },
+            {
+                "currency": "EUR",
+                "discount_curve": {
+                    "type": "flat",
+                    "evaluation_date": "2025-01-15",
+                    "rate_decimal": 0.025
+                },
+                "lgm_sigma": 0.01,
+                "lgm_kappa": 0.02,
+                "fx_spot": 1.10,
+                "fx_vol": 0.12
+            }
+        ],
+        "equities": [
+            {
+                "underlying_id": "SPX",
+                "currency": "USD",
+                "spot": 100.0,
+                "volatility": 0.25,
+                "dividend_yield": 0.015
+            }
+        ],
+        "correlations": [
+            {
+                "factor_a": { "kind": "ir", "id": "USD" },
+                "factor_b": { "kind": "fx", "id": "EUR" },
+                "correlation": -0.25
+            },
+            {
+                "factor_a": { "kind": "ir", "id": "USD" },
+                "factor_b": { "kind": "eq", "id": "SPX" },
+                "correlation": 0.15
+            }
+        ],
+        "counterparty_credit": {
+            "type": "flat_hazard",
+            "hazard_rate_decimal": 0.02,
+            "recovery_rate": 0.40
+        },
+        "own_credit": {
+            "type": "flat_spread",
+            "spread_bps": 100.0,
+            "recovery_rate": 0.40
+        },
+        "grid_tenor": "6M",
+        "num_paths": 100,
+        "seed": 42,
+        "pfe_quantile": 0.95,
+        "netting_enabled": true,
+        "trades": [
+            {
+                "trade_id": "USD_SWAP_5Y",
+                "instrument": {
+                    "instrument_type": "interest_rate_swap",
+                    "currency": "USD",
+                    "side": "payer",
+                    "notional": 1000000.0,
+                    "fixed_rate": 0.04,
+                    "maturity_date": "2030-01-15"
+                }
+            },
+            {
+                "trade_id": "EUR_FX_FWD_2Y",
+                "instrument": {
+                    "instrument_type": "fx_forward",
+                    "foreign_currency": "EUR",
+                    "side": "buy_foreign",
+                    "foreign_notional": 500000.0,
+                    "strike": 1.12,
+                    "maturity_date": "2027-01-15"
+                }
+            },
+            {
+                "trade_id": "EUR_FX_CALL_2Y",
+                "instrument": {
+                    "instrument_type": "fx_option",
+                    "foreign_currency": "EUR",
+                    "option_type": "call",
+                    "position": "short",
+                    "foreign_notional": 400000.0,
+                    "strike": 1.10,
+                    "maturity_date": "2027-01-15"
+                }
+            },
+            {
+                "trade_id": "SPX_VANILLA_CALL",
+                "instrument": {
+                    "instrument_type": "european_equity_option",
+                    "underlying_id": "SPX",
+                    "option_type": "call",
+                    "position": "long",
+                    "quantity": 1000.0,
+                    "strike": 100.0,
+                    "maturity_date": "2027-01-15"
+                }
+            },
+            {
+                "trade_id": "SPX_BARRIER_UPOUT",
+                "instrument": {
+                    "instrument_type": "barrier_equity_option",
+                    "underlying_id": "SPX",
+                    "option_type": "call",
+                    "position": "long",
+                    "barrier_type": "up_out",
+                    "quantity": 1000.0,
+                    "strike": 95.0,
+                    "barrier_level": 135.0,
+                    "rebate": 2.0,
+                    "maturity_date": "2027-01-15"
+                }
+            },
+            {
+                "trade_id": "SPX_ASIAN_ARITH",
+                "instrument": {
+                    "instrument_type": "asian_equity_option",
+                    "underlying_id": "SPX",
+                    "option_type": "call",
+                    "position": "long",
+                    "average_type": "arithmetic",
+                    "quantity": 1000.0,
+                    "strike": 100.0,
+                    "maturity_date": "2027-01-15"
+                }
+            },
+            {
+                "trade_id": "SPX_LOOKBACK_FIXED",
+                "instrument": {
+                    "instrument_type": "lookback_equity_option",
+                    "underlying_id": "SPX",
+                    "option_type": "call",
+                    "position": "long",
+                    "style": "fixed_strike",
+                    "quantity": 500.0,
+                    "strike": 100.0,
+                    "maturity_date": "2027-01-15"
+                }
+            },
+            {
+                "trade_id": "USD_BERMUDAN_SWAPTION",
+                "instrument": {
+                    "instrument_type": "bermudan_swaption",
+                    "currency": "USD",
+                    "swap_side": "payer",
+                    "position": "long",
+                    "notional": 1000000.0,
+                    "fixed_rate": 0.04,
+                    "exercise_dates": ["2026-01-15", "2027-01-15", "2028-01-15"],
+                    "maturity_date": "2030-01-15",
+                    "settlement": "physical"
+                }
+            }
+        ]
+    });
+    assert!(xva_in.validate(&xva_args).is_ok(), "input schema invalid");
+
+    let exec_res = call_tool(
+        &app,
+        4,
+        "execute_tool",
+        json!({ "name": "compute_portfolio_xva", "arguments": xva_args }),
+    )
+    .await;
+    assert_ne!(exec_res["isError"], json!(true), "xva exec error: {exec_res}");
+
+    let out = &exec_res["structuredContent"]["result"];
+    assert!(
+        xva_out.validate(out).is_ok(),
+        "output schema validation failed: {out}"
+    );
+
+    let cva = out["cva"].as_f64().expect("cva");
+    let dva = out["dva"].as_f64().expect("dva");
+    let bcva = out["bilateral_cva"].as_f64().expect("bilateral_cva");
+    let peak_epe = out["peak_epe"].as_f64().expect("peak_epe");
+    let peak_ene = out["peak_ene"].as_f64().expect("peak_ene");
+    let peak_pfe = out["peak_pfe"].as_f64().expect("peak_pfe");
+    let sum_cva = out["sum_standalone_cva"].as_f64().expect("sum_standalone_cva");
+    assert!(cva > 0.0, "expected positive CVA, got {cva}");
+    assert!(dva > 0.0, "expected positive DVA, got {dva}");
+    assert!((bcva - (cva - dva)).abs() < 1e-6);
+    assert!(peak_epe > 0.0 && peak_ene > 0.0 && peak_pfe >= peak_epe);
+    assert!(
+        cva <= sum_cva + 1e-9,
+        "netted CVA ({cva}) cannot exceed sum of standalone CVAs ({sum_cva})"
+    );
+    assert_eq!(out["trade_summaries"].as_array().expect("summaries").len(), 8);
+
+    // 4. Error handling: unknown equity underlying returns tool error cleanly
+    let bad_res = call_tool(
+        &app,
+        5,
+        "execute_tool",
+        json!({
+            "name": "compute_portfolio_xva",
+            "arguments": {
+                "evaluation_date": "2025-01-15",
+                "curves": [{
+                    "currency": "USD",
+                    "discount_curve": {
+                        "type": "flat",
+                        "evaluation_date": "2025-01-15",
+                        "rate_decimal": 0.04
+                    }
+                }],
+                "counterparty_credit": {
+                    "type": "flat_hazard",
+                    "hazard_rate_decimal": 0.02,
+                    "recovery_rate": 0.4
+                },
+                "trades": [{
+                    "trade_id": "BAD_EQ",
+                    "instrument": {
+                        "instrument_type": "barrier_equity_option",
+                        "underlying_id": "MISSING",
+                        "option_type": "call",
+                        "barrier_type": "up_out",
+                        "quantity": 10.0,
+                        "strike": 100.0,
+                        "barrier_level": 120.0,
+                        "maturity_date": "2026-01-15"
+                    }
+                }]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(bad_res["isError"], json!(true));
+}
+
+#[tokio::test]
+async fn test_compute_historical_var_contract_and_multi_asset_book() {
+    let app = test_app(HttpConfig::default());
+    let _init = post_mcp(
+        &app,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": { "name": "histvar-test", "version": "1.0.0" }
+            }
+        }),
+        &[],
+    )
+    .await;
+
+    // 1. Discover `compute_historical_var` via search_tools
+    let search_res = call_tool(
+        &app,
+        2,
+        "search_tools",
+        json!({ "query": "historical var expected shortfall", "category": "market_risk" }),
+    )
+    .await;
+    assert_ne!(search_res["isError"], json!(true), "search: {search_res}");
+    assert_eq!(
+        search_res["structuredContent"]["total_catalog_tools"],
+        json!(21)
+    );
+    let matches = search_res["structuredContent"]["matches"]
+        .as_array()
+        .expect("matches array");
+    assert!(
+        matches
+            .iter()
+            .any(|m| m["name"] == json!("compute_historical_var")),
+        "compute_historical_var missing from search: {matches:?}"
+    );
+
+    // 2. Describe and compile JSON Schemas
+    let desc_res = call_tool(
+        &app,
+        3,
+        "describe_tool",
+        json!({ "name": "compute_historical_var" }),
+    )
+    .await;
+    assert_ne!(desc_res["isError"], json!(true), "describe: {desc_res}");
+    let var_in = jsonschema::validator_for(&desc_res["structuredContent"]["input_schema"])
+        .expect("valid input schema");
+    let var_out = jsonschema::validator_for(&desc_res["structuredContent"]["output_schema"])
+        .expect("valid output schema");
+
+    // 3. Execute Clean Historical VaR on multi-asset linear + non-linear portfolio
+    let trades_json = json!([
+        {
+            "trade_id": "USD_IRS_5Y",
+            "instrument": {
+                "instrument_type": "interest_rate_swap",
+                "currency": "USD",
+                "side": "payer",
+                "notional": 2000000.0,
+                "fixed_rate": 0.04,
+                "maturity_date": "2030-01-15"
+            }
+        },
+        {
+            "trade_id": "XCCY_EUR_USD_5Y",
+            "instrument": {
+                "instrument_type": "cross_currency_swap",
+                "pay_currency": "EUR",
+                "pay_notional": 1000000.0,
+                "receive_currency": "USD",
+                "receive_notional": 1100000.0,
+                "maturity_date": "2030-01-15",
+                "notional_exchange": true
+            }
+        },
+        {
+            "trade_id": "FXFWD_EUR_2Y",
+            "instrument": {
+                "instrument_type": "fx_forward",
+                "foreign_currency": "EUR",
+                "side": "buy_foreign",
+                "foreign_notional": 500000.0,
+                "strike": 1.12,
+                "maturity_date": "2027-01-15"
+            }
+        },
+        {
+            "trade_id": "FXOPT_EUR_CALL",
+            "instrument": {
+                "instrument_type": "fx_option",
+                "foreign_currency": "EUR",
+                "option_type": "call",
+                "position": "long",
+                "foreign_notional": 400000.0,
+                "strike": 1.14,
+                "fx_vol": 0.12,
+                "maturity_date": "2026-07-15"
+            }
+        },
+        {
+            "trade_id": "USD_CORP_BOND_5Y",
+            "instrument": {
+                "instrument_type": "fixed_rate_bond",
+                "currency": "USD",
+                "face_amount": 1000000.0,
+                "coupon_rate": 0.05,
+                "maturity_date": "2030-01-15",
+                "credit_spread": 0.012
+            }
+        },
+        {
+            "trade_id": "SPX_VANILLA_CALL",
+            "instrument": {
+                "instrument_type": "european_equity_option",
+                "underlying_id": "SPX",
+                "currency": "USD",
+                "option_type": "call",
+                "position": "long",
+                "quantity": 1000.0,
+                "strike": 100.0,
+                "maturity_date": "2026-07-15"
+            }
+        },
+        {
+            "trade_id": "SPX_BARRIER_UPOUT",
+            "instrument": {
+                "instrument_type": "barrier_equity_option",
+                "underlying_id": "SPX",
+                "currency": "USD",
+                "option_type": "call",
+                "position": "long",
+                "barrier_type": "up_out",
+                "quantity": 1000.0,
+                "strike": 95.0,
+                "barrier_level": 135.0,
+                "rebate": 2.0,
+                "maturity_date": "2026-07-15"
+            }
+        },
+        {
+            "trade_id": "SPX_ASIAN_ARITH",
+            "instrument": {
+                "instrument_type": "asian_equity_option",
+                "underlying_id": "SPX",
+                "currency": "USD",
+                "option_type": "call",
+                "position": "long",
+                "average_type": "arithmetic",
+                "quantity": 1000.0,
+                "strike": 98.0,
+                "maturity_date": "2026-07-15"
+            }
+        },
+        {
+            "trade_id": "SPX_LOOKBACK_FIXED",
+            "instrument": {
+                "instrument_type": "lookback_equity_option",
+                "underlying_id": "SPX",
+                "currency": "USD",
+                "option_type": "call",
+                "position": "long",
+                "style": "fixed_strike",
+                "quantity": 500.0,
+                "strike": 100.0,
+                "maturity_date": "2026-07-15"
+            }
+        }
+    ]);
+
+    let clean_args = json!({
+        "evaluation_date": "2025-01-15",
+        "base_currency": "USD",
+        "scenarios": {
+            "type": "embedded_resource",
+            "resource_id": "historical-scenarios/multi-asset-sim"
+        },
+        "mpor_days": 10,
+        "overlapping": true,
+        "mpor_calendar": "UnitedStates",
+        "include_expected_shortfall": true,
+        "include_theta": false,
+        "include_period_cashflows": false,
+        "include_risk_class_breakdown": true,
+        "include_risk_factor_breakdown": true,
+        "equity_dividend_yields": { "SPX": 0.015 },
+        "trades": trades_json
+    });
+    assert!(var_in.validate(&clean_args).is_ok(), "clean input schema invalid");
+
+    let clean_res = call_tool(
+        &app,
+        4,
+        "execute_tool",
+        json!({ "name": "compute_historical_var", "arguments": clean_args }),
+    )
+    .await;
+    assert_ne!(clean_res["isError"], json!(true), "clean histvar err: {clean_res}");
+
+    let out = &clean_res["structuredContent"]["result"];
+    assert!(var_out.validate(out).is_ok(), "output schema invalid: {out}");
+    assert_eq!(out["pnl_mode"], json!("clean"));
+    let n_win = out["num_windows"].as_u64().expect("num_windows");
+    assert!(n_win > 200, "expected >200 rolling windows, got {n_win}");
+
+    let var95 = out["var_95"].as_f64().expect("var_95");
+    let var99 = out["var_99"].as_f64().expect("var_99");
+    let es99 = out["es_99"].as_f64().expect("es_99");
+    assert!(var95 > 0.0, "expected positive 95% VaR: {var95}");
+    assert!(var99 >= var95, "expected var99 ({var99}) >= var95 ({var95})");
+    assert!(es99 >= var99, "expected es99 ({es99}) >= var99 ({var99})");
+
+    assert_eq!(out["trade_summaries"].as_array().expect("trades").len(), 9);
+    let rc_rows = out["risk_class_breakdown"].as_array().expect("rc rows");
+    assert!(rc_rows.iter().any(|r| r["risk_class"] == json!("All")));
+    assert!(rc_rows.iter().any(|r| r["risk_class"] == json!("InterestRate")));
+    assert!(rc_rows.iter().any(|r| r["risk_class"] == json!("FX")));
+    assert!(rc_rows.iter().any(|r| r["risk_class"] == json!("Equity")));
+    let attr_len = out["worst_window_factor_attribution"].as_array().expect("attr").len();
+    assert!(attr_len > 0, "expected non-empty worst_window_factor_attribution");
+
+    // 4. Dirty P&L mode (include_theta + include_period_cashflows)
+    let dirty_args = json!({
+        "evaluation_date": "2025-01-15",
+        "base_currency": "USD",
+        "scenarios": {
+            "type": "embedded_resource",
+            "resource_id": "historical-scenarios/multi-asset-sim"
+        },
+        "mpor_days": 10,
+        "overlapping": true,
+        "include_theta": true,
+        "include_period_cashflows": true,
+        "include_risk_class_breakdown": false,
+        "include_risk_factor_breakdown": false,
+        "trades": [trades_json[0], trades_json[1], trades_json[2]]
+    });
+    let dirty_res = call_tool(
+        &app,
+        5,
+        "execute_tool",
+        json!({ "name": "compute_historical_var", "arguments": dirty_args }),
+    )
+    .await;
+    assert_ne!(dirty_res["isError"], json!(true), "dirty histvar err: {dirty_res}");
+    assert_eq!(dirty_res["structuredContent"]["result"]["pnl_mode"], json!("dirty"));
+
+    // 5. Invalid scenario resource returns clean tool error
+    let bad_res = call_tool(
+        &app,
+        6,
+        "execute_tool",
+        json!({
+            "name": "compute_historical_var",
+            "arguments": {
+                "evaluation_date": "2025-01-15",
+                "scenarios": { "type": "embedded_resource", "resource_id": "does-not-exist" },
+                "trades": [trades_json[0]]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(bad_res["isError"], json!(true));
 }

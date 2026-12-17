@@ -74,6 +74,13 @@ const MARKET_RESOURCES: &[EmbeddedResource] = &[
         description: "Simulated 4-equity basket parameters and Cholesky-verified positive-definite correlation matrix formatted for price_basket_option.",
         contents: include_str!("../data/multi_asset_basket.json"),
     },
+    EmbeddedResource {
+        uri: "rustingale://market-data/historical-scenarios/multi-asset-sim",
+        name: "historical_scenarios_multi_asset",
+        title: "Multi-Asset Historical Market Scenarios (1Y Daily, USD/EUR/SPX)",
+        description: "272 correlated daily business-day market snapshots across USD and EUR zero curves (6 pillars), EUR/USD FX spot, SPX equity spot, and SPX implied volatility for compute_historical_var.",
+        contents: include_str!("../data/historical_scenarios_multi_asset.json"),
+    },
 ];
 
 /// Lists all embedded simulated market-data MCP [`Resource`] descriptors.

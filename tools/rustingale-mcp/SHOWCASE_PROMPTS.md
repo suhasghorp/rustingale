@@ -1,6 +1,6 @@
 # Rustingale MCP Showcase Prompts
 
-Ready-to-run prompts that demonstrate Rustingale's native Rust quantitative finance engines together with the **9 embedded simulated market-data MCP Resources** and **Lazy Tool Discovery** (`search_tools` → `describe_tool` → `execute_tool`).
+Ready-to-run prompts that demonstrate Rustingale's native Rust quantitative finance engines together with the **10 embedded simulated market-data MCP Resources** and **Lazy Tool Discovery** (`search_tools` → `describe_tool` → `execute_tool`).
 
 For the full mathematical specification, literature references, and parameter calibration details behind the simulated datasets, see [SIMULATED_MARKET_DATA.md](SIMULATED_MARKET_DATA.md).
 
@@ -8,8 +8,8 @@ For the full mathematical specification, literature references, and parameter ca
 
 ## Architecture & Context-Efficiency Highlights
 
-- **Lazy Exposure by Default (`/mcp`):** `rustingale-mcp` serves on `http://localhost:8080/mcp` in `lazy` mode by default, exposing only 3 compact meta-tools (`search_tools`, `describe_tool`, `execute_tool`) up front while keeping all **19 quantitative finance tools** one lookup away. Additional endpoints (`/mcp/all`, `/mcp/hybrid`, `/mcp/lazy`, and `/healthz`) remain available for clients that prefer eager schemas.
-- **Tool-Agnostic Prompts:** None of the prompts below hardcode MCP tool names. The LLM autonomously discovers the embedded market-data resources, searches the Rustingale catalog (`curves`, `credit`, `equity`, `fixed_income`, `rates`, `schedules`, `volatility`), inspects exact JSON schemas via `describe_tool`, and chains tool calls together.
+- **Lazy Exposure by Default (`/mcp`):** `rustingale-mcp` serves on `http://localhost:8080/mcp` in `lazy` mode by default, exposing only 3 compact meta-tools (`search_tools`, `describe_tool`, `execute_tool`) up front while keeping all **21 quantitative finance tools** one lookup away. Additional endpoints (`/mcp/all`, `/mcp/hybrid`, `/mcp/lazy`, and `/healthz`) remain available for clients that prefer eager schemas.
+- **Tool-Agnostic Prompts:** None of the prompts below hardcode MCP tool names. The LLM autonomously discovers the embedded market-data resources, searches the Rustingale catalog (`curves`, `credit`, `equity`, `fixed_income`, `market_risk`, `rates`, `schedules`, `volatility`, `xva`), inspects exact JSON schemas via `describe_tool`, and chains tool calls together.
 - **In-Process Curve Caching:** Bootstrapping a yield curve (`bootstrap_yield_curve`) returns a cached `curve_id` that subsequent swaps, bonds, swaptions, caps/floors, and CDS hazard-rate bootstraps reuse without re-bootstrapping or resending market quotes over the wire.
 - **Native Rust Performance:** Multi-curve bootstrapping, Andreasen-Huge local-volatility calibration, Heston/Bates/SABR option pricing, caplet stripping, hazard-rate bootstrapping, and multi-asset correlation pricing execute in milliseconds without Python/C++ FFI overhead.
 
@@ -17,7 +17,7 @@ For the full mathematical specification, literature references, and parameter ca
 
 ## Embedded Market-Data Resources (`rustingale://market-data/...`)
 
-All 9 JSON payloads are embedded directly into the `rustingale-mcp` server binary and exposed via standard MCP `resources/list` and `resources/read`:
+All 10 JSON payloads are embedded directly into the `rustingale-mcp` server binary and exposed via standard MCP `resources/list` and `resources/read`:
 
 | Resource URI | Dataset Summary | Primary Quantitative Model / Source |
 | :--- | :--- | :--- |
@@ -30,6 +30,7 @@ All 9 JSON payloads are embedded directly into the `rustingale-mcp` server binar
 | `rustingale://market-data/credit-spreads/ig-corp` | Investment Grade corporate par CDS spreads (1Y–10Y bps, $R=40\%$) | Duffie-Singleton hazard-rate curve |
 | `rustingale://market-data/credit-spreads/hy-corp` | High Yield corporate par CDS spreads (1Y–10Y bps, $R=40\%$) | Duffie-Singleton hazard-rate curve |
 | `rustingale://market-data/multi-asset/equity-basket` | Global 4-asset equity basket parameters & PD correlation matrix | Cholesky-verified PD correlation matrix |
+| `rustingale://market-data/historical-scenarios/multi-asset-sim` | 272 correlated daily market snapshots (`USD`, `EUR` curves, `EUR/USD` FX, `SPX` spot & vol) | Historical simulation fat-tail daily generator |
 
 ---
 
@@ -53,7 +54,7 @@ Present the results in a concise executive summary table with key Greeks/risk me
 - **Expected Rustingale Tool Chain:**
   `bootstrap_yield_curve` → `price_interest_rate_swap` → `calibrate_andreasen_huge_surface` → `price_vanilla_option` & `price_stochastic_vol_option` → `strip_capfloor_vol` → `evaluate_swaption_vol_surface` → `price_swaption` & `price_capfloor` → `bootstrap_credit_curve` → `price_basket_option`.
 - **Quant & Analytical Highlights:** Exercises every major asset class in Rustingale in one workflow—dual-regime discounting, arbitrage-free local-vol calibration vs. Heston skew pricing on downside puts, forward optionlet stripping, SABR smile interpolation, ISDA-style credit bootstrapping, and correlated multi-asset pricing.
-- **Context & Speed Advantage:** In lazy mode, the client discovers schemas on the fly without pre-loading 19 verbose tool definitions, while cached `curve_id` handles let the swap, swaption, cap, and CDS calls share bootstrapped discount curves in microseconds.
+- **Context & Speed Advantage:** In lazy mode, the client discovers schemas on the fly without pre-loading 21 verbose tool definitions, while cached `curve_id` handles let the swap, swaption, cap, and CDS calls share bootstrapped discount curves in microseconds.
 
 ---
 
@@ -149,13 +150,86 @@ Present a portfolio P&L attribution table comparing base MtM, parametric VaR, an
 
 ---
 
+## Prompt 6: Multi-Asset & Path-Dependent Portfolio XVA Showcase (EPE, ENE, PFE, CVA/DVA & Netting Benefit)
+
+### Prompt
+```text
+Using the simulated market data resources on the Rustingale MCP server, run a full Monte Carlo counterparty credit risk and bilateral XVA simulation (EPE, ENE, 95% PFE, Basel EE/EEE/EPE/EEPE, unilateral CVA, DVA, and Bilateral CVA) for a correlated multi-asset netting set that mixes vanilla and path-dependent derivatives.
+
+1. Market & Credit Setup (Cached Curves):
+   - Bootstrap the normal USD SOFR curve from the embedded SOFR resource (`rustingale://market-data/sofr-curve/normal`) and keep its cached `curve_id`; align the portfolio `evaluation_date` (and the 1Y/2Y/3Y/5Y trade dates below) to that resource's reference date.
+   - Bootstrap both the High Yield corporate credit curve (as counterparty credit, 40% recovery) and the Investment Grade corporate credit curve (as our own credit curve, 40% recovery) against that USD SOFR curve using their cached `credit_curve_id`s.
+   - Set up a 2-currency cross-asset simulation (USD base, LGM1F sigma = 0.012, kappa = 0.02; EUR curve at 2.5% flat rate, LGM1F sigma = 0.010, kappa = 0.02, FX spot = 1.10 USD/EUR, FX vol = 12%) plus SPX equity spot = 100 (USD, vol = 25%, dividend yield = 1.5%), with instantaneous correlations: corr(IR USD, FX EUR) = -0.25 and corr(IR USD, EQ SPX) = +0.15.
+
+2. Netting-Set Portfolio (8 Trades across IR, FX & Path-Dependent Equity/Rates):
+   - `USD_SWAP_5Y`: 5Y $1,000,000 USD payer swap paying 4.0% fixed vs. SOFR.
+   - `USD_BERMUDAN_SWAPTION`: Long 5Y $1,000,000 physical-settled Bermudan payer swaption struck at 4.0%, exercisable annually at 1Y, 2Y, and 3Y.
+   - `EUR_FX_FWD_2Y`: 2Y EUR/USD FX forward buying EUR 500,000 at strike 1.12.
+   - `EUR_FX_CALL_2Y`: Short 2Y EUR/USD FX call on EUR 400,000 notional struck at 1.10.
+   - `SPX_VANILLA_CALL`: Long 1,000-unit 2Y European SPX call struck at 100.
+   - `SPX_BARRIER_UPOUT`: Long 1,000-unit 2Y Up-and-Out SPX call struck at 95 with barrier at 135 and rebate 2.0.
+   - `SPX_ASIAN_ARITH`: Long 1,000-unit 2Y arithmetic-average SPX call struck at 100.
+   - `SPX_LOOKBACK_FIXED`: Long 500-unit 2Y fixed-strike lookback SPX call struck at 100.
+
+3. Simulation & Counterparty Risk Analysis:
+   - Run the cross-asset Monte Carlo exposure simulation on a quarterly (`3M`) grid with 1,000 Sobol-Brownian-Bridge paths under close-out netting (`netting_enabled: true`).
+   - Repeat with `netting_enabled: false` (or swap in the IG credit curve for the counterparty) to quantify the close-out netting benefit in both USD and percentage terms.
+
+Present:
+- A portfolio exposure summary (t0 MtM, Peak EPE, Peak ENE, Peak 95% PFE, 1Y Basel EPE/EEPE, unilateral CVA, DVA, Bilateral CVA, unnetted sum of standalone CVAs, and netting benefit).
+- A per-trade breakdown comparing standalone CVA/DVA and peak EPE/ENE across vanilla vs. path-dependent instruments (explaining why the Short FX Call generates ENE/DVA, how barrier knock-out caps PFE/EPE on `SPX_BARRIER_UPOUT` vs. the vanilla call, how Asian averaging dampens exposure variance, and how physical Bermudan exercise extends post-exercise swap exposure).
+- Key milestone dates from the portfolio EPE, ENE, PFE, and Basel EE/EEE time profile.
+```
+
+### Why This Works So Well
+- **Resources Used:** `sofr-curve/normal`, `credit-spreads/hy-corp`, `credit-spreads/ig-corp`.
+- **Expected Rustingale Tool Chain:**
+  `bootstrap_yield_curve` → `bootstrap_credit_curve` (counterparty HY + own IG) → `compute_portfolio_xva` (executed with `netting_enabled: true` and compared with `netting_enabled: false`).
+- **Quant & Analytical Highlights:** Exercises Rustingale's full `CrossAssetModel` ORE engine end-to-end via MCP: correlated LGM1F IR + BS FX + BS Equity Sobol-Brownian-Bridge state evolution with spectral correlation salvaging, pathwise knock-out state tracking (`AnalyticBarrierEngine`), pathwise seasoned averaging (`TurnbullWakemanAsianEngine`), running extremum lookbacks (`AnalyticContinuousFixedLookbackEngine`), two-pass Longstaff-Schwartz American Monte Carlo for the Bermudan swaption, and close-out netting aggregation across EPE, ENE, PFE, Basel EEPE, CVA, and DVA—all without global evaluation date state.
+
+---
+
+## Prompt 7: Historical Simulation VaR, Expected Shortfall & Tail-Risk Attribution Showcase
+
+### Prompt
+```text
+Using the embedded multi-asset historical scenarios resource (`rustingale://market-data/historical-scenarios/multi-asset-sim`) on the Rustingale MCP server as of `2025-01-15` (reporting in `USD`), run a full ORE-style Historical Simulation VaR & Expected Shortfall study across a 9-trade linear + path-dependent portfolio:
+
+Portfolio (all maturing from `2026-07-15` to `2030-01-15`):
+- `USD_IRS_5Y`: 5Y $2,000,000 USD payer swap paying 4.0% fixed.
+- `XCCY_EUR_USD_5Y`: 5Y cross-currency swap paying EUR 1,000,000 floating (EURIBOR) and receiving USD 1,100,000 floating (USD LIBOR) with initial/final notional exchange.
+- `FXFWD_EUR_2Y`: 2Y EUR/USD FX forward buying EUR 500,000 at strike 1.12.
+- `FXOPT_EUR_CALL`: Long 1.5Y EUR/USD FX call on EUR 400,000 struck at 1.14 (12% FX vol).
+- `USD_CORP_BOND_5Y`: 5Y $1,000,000 USD 5.0% fixed-rate corporate bond with a 120 bps credit spread.
+- `SPX_VANILLA_CALL`: Long 1,000-unit 1.5Y European SPX call struck at 100 (`dividend_yield = 1.5%`).
+- `SPX_BARRIER_UPOUT`: Long 1,000-unit 1.5Y Up-and-Out SPX call struck at 95 with barrier 135 and rebate 2.0.
+- `SPX_ASIAN_ARITH`: Long 1,000-unit 1.5Y arithmetic-average SPX call struck at 98.
+- `SPX_LOOKBACK_FIXED`: Long 500-unit 1.5Y fixed-strike lookback SPX call struck at 100.
+
+Tasks:
+1. Run 10-business-day overlapping Clean Historical VaR (`include_theta: false`, `mpor_calendar: UnitedStates`) reporting 95% & 99% VaR, 95% & 99% Expected Shortfall, and distribution statistics (mean, median, std dev, worst/best window dates).
+2. Inspect the standalone Risk-Class breakdown (`All` vs `InterestRate` vs `FX` vs `Equity`), highlighting cross-asset diversification between rates, FX, and equity tail shocks.
+3. Inspect the single-factor attribution on the worst loss window (`worst_window_factor_attribution`) to identify which specific discount pillar, FX spot, or equity/vol factor drove the tail event.
+4. Re-run with Dirty P&L (`include_theta: true`, `include_period_cashflows: true`) on a subset or the full book and quantify how 10-day carry/theta shifts the 95% and 99% VaR quantiles relative to Clean P&L.
+```
+
+### Why This Works So Well
+- **Resources Used:** `historical-scenarios/multi-asset-sim` (272 daily snapshots over 1Y with correlated fat-tail market shocks).
+- **Expected Rustingale Tool Chain:**
+  `compute_historical_var` (Clean P&L with risk-class + single-factor attribution) → `compute_historical_var` (Dirty P&L comparison).
+- **Quant & Analytical Highlights:** Mirrors ORE's `HistoricalSimulationVarReport` (`LogLinear` unadjusted pillar curve reconstruction, T+2 joint-calendar FX conversion, log/relative/absolute `ReturnConfiguration`, full revaluation of swaps, XCCY swaps, bonds, FX options, and Barrier/Asian/Lookback equity options across 250+ rolling MPOR windows, plus exact Boost-compatible order-statistic VaR/ES).
+
+---
+
 ## Prompting & Customization Tips
 
 1. **Lazy vs. Eager MCP Endpoints:**
    - Default `/mcp` (and `/mcp/lazy`) exposes `search_tools`, `describe_tool`, and `execute_tool`, minimizing context bloat when mixing Rustingale with other MCP servers.
    - `/mcp/hybrid` exposes core curve/option/bond/swap tools eagerly alongside the discovery tools.
-   - `/mcp/all` exposes all 19 quantitative finance tools eagerly for clients that do not support multi-step schema lookup.
+   - `/mcp/all` exposes all 21 quantitative finance tools eagerly for clients that do not support multi-step schema lookup.
 2. **Follow-Up Variations You Can Ask Next:**
+   - *"Re-run `compute_historical_var` with `overlapping: false` to compare non-overlapping 10-day VaR/ES sample noise against rolling overlapping windows."* (uses `compute_historical_var`)
+   - *"Re-run the 8-trade XVA portfolio using `netting_enabled: false` vs. `netting_enabled: true` and stress the IR–Equity and IR–FX correlations from `[-0.5, +0.5]` to measure Wrong-Way Risk on CVA and 95% PFE."* (uses `compute_portfolio_xva`)
    - *"Sweep the SABR vs. SVI smile parameters across strikes with `evaluate_smile_section` and inspect the risk-neutral implied density for butterfly arbitrage."* (uses `evaluate_smile_section`)
    - *"Shift the inverted SOFR curve by +25 bps / -25 bps parallel and steepening twists to compute key-rate DV01s on the 5Y swap and 10Y Treasury."*
    - *"Price a Bermudan callable swaption vs. its European counterparts using Hull-White 1-factor and check the early-exercise premium."*

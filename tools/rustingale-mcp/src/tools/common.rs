@@ -162,7 +162,9 @@ impl DateGenerationRuleKind {
 }
 
 /// Supported major currencies.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize, JsonSchema,
+)]
 pub enum CurrencyKind {
     /// US Dollar
     USD,
