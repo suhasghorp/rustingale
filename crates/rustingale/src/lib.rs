@@ -42,6 +42,7 @@ pub use rustingale_instruments as instruments;
 pub use rustingale_math as math;
 pub use rustingale_methods as methods;
 pub use rustingale_models as models;
+pub use rustingale_ore as ore;
 pub use rustingale_termstructures as termstructures;
 pub use rustingale_time as time;
 

@@ -22,6 +22,7 @@ serde = [
     "rustingale-instruments/serde",
     "rustingale-engines/serde",
     "rustingale-experimental/serde",
+    "rustingale-ore/serde",
 ]
 
 [dependencies]
@@ -37,6 +38,7 @@ rustingale-models.workspace = true
 rustingale-instruments.workspace = true
 rustingale-engines.workspace = true
 rustingale-experimental.workspace = true
+rustingale-ore.workspace = true
 
 [lints]
 workspace = true

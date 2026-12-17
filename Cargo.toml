@@ -13,6 +13,7 @@ members = [
     "crates/rustingale-instruments",
     "crates/rustingale-engines",
     "crates/rustingale-experimental",
+    "crates/rustingale-ore",
     "crates/rustingale",
 ]
 # A separate package that uses `rustingale` as any outside program would.
@@ -38,6 +39,7 @@ rustingale-models = { path = "crates/rustingale-models", version = "0.1.0" }
 rustingale-instruments = { path = "crates/rustingale-instruments", version = "0.1.0" }
 rustingale-engines = { path = "crates/rustingale-engines", version = "0.1.0" }
 rustingale-experimental = { path = "crates/rustingale-experimental", version = "0.1.0" }
+rustingale-ore = { path = "crates/rustingale-ore", version = "0.1.0" }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
