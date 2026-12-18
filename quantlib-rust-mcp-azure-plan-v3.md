@@ -7,12 +7,12 @@ Because `rustingale` is a pure-Rust port of QuantLib (`v1.44`) with zero C++ FFI
 This v3 plan resolves architectural gaps identified in [quantlib-rust-mcp-azure-plan-v2.md](file:///home/suhasghorp/rustingale/quantlib-rust-mcp-azure-plan-v2.md) and adopts a **local-first Docker Proof of Concept (PoC)** that is **Azure-ready from day one**:
 
 * **Phase 1 (Local Docker PoC):** Build `tools/rustingale-mcp`, run and test locally via `docker compose up --build` (and `--stdio` for local desktop clients), and validate all 8 tools and JSON Schemas end-to-end.
-* **Phase 2 (Azure Deployment):** Deploy the exact same container image to **Azure Container Apps (Consumption)** behind **Azure API Management (Consumption Tier)** under an MSDN subscription—without rewriting transport, caching, or auth logic.
+* **Phase 2 (Azure Deployment, done 2026-12-18):** The same container image runs on **Azure Container Apps (Consumption)** under an MSDN subscription, without changes to transport, caching, or auth logic. Azure API Management was left out; see [section 7](#7-phase-2-azure-deployment-msdn-subscription).
 
 ### Key Fixes Over v2
 1. **Resilient Hybrid Curve State:** `DashMap` with UUID v4 `curve_id`s, bounded capacity, and TTL eviction, paired with inline `flat` and `bootstrapped` `CurveInput` variants so Azure scale-to-zero or multi-replica routing never breaks follow-up calls.
-2. **Gateway Secret Instead of Unsupported IP Lock:** Azure APIM **Consumption Tier** has no dedicated static outbound IP or VNet integration. Container App ingress is locked down using a shared `X-Internal-Gateway-Secret` header (`MCP_GATEWAY_SECRET`) rather than IP allowlisting.
-3. **Stateless Streamable HTTP & CPU Isolation:** `POST /mcp` returns JSON (avoiding APIM Consumption SSE/streaming issues), and blocking quant math runs on `tokio::task::spawn_blocking` gated by a `Semaphore`.
+2. **Gateway Secret Instead of Unsupported IP Lock:** Clients have no fixed IP addresses to allowlist. Container App ingress is locked down using a shared `X-Internal-Gateway-Secret` header (`MCP_GATEWAY_SECRET`) rather than IP allowlisting.
+3. **Stateless Streamable HTTP & CPU Isolation:** `POST /mcp` returns JSON (avoiding long-lived SSE streams), and blocking quant math runs on `tokio::task::spawn_blocking` gated by a `Semaphore`.
 4. **End-to-End JSON Schema Enforcement:** Enforces both `inputSchema` (`Parameters<T>`) and `outputSchema` (`Json<T>` -> `structuredContent`), plus explicit runtime bounds/regex validation, `FiniteF64` guards against `NaN`/`Infinity`, and `jsonschema` CI contract tests.
 
 ---
@@ -228,7 +228,7 @@ assert!(output_validator.is_valid(&result["structuredContent"]));
 ## 5. Transport, Concurrency & Security (Local + Azure)
 
 ### Dual Transport CLI
-* **HTTP Mode (default, `--http`):** Binds `HOST:PORT` (default `0.0.0.0:8080`) using Axum + `rmcp` **stateless Streamable HTTP** (`StreamableHttpServerConfig::default().with_legacy_session_mode(false).with_json_response(true).with_max_request_body_bytes(65_536)`) at `/mcp` alongside `GET /healthz` (`200 OK` for Docker/Azure health probes). Stateless JSON responses avoid long-lived SSE stream issues on Azure APIM Consumption. Because `rmcp 3.13` defaults `allowed_hosts` to loopback-only hosts, configure `MCP_ALLOWED_HOSTS` (e.g., `*` or your Azure APIM/Container App hostnames) for container & cloud ingress.
+* **HTTP Mode (default, `--http`):** Binds `HOST:PORT` (default `0.0.0.0:8080`) using Axum + `rmcp` **stateless Streamable HTTP** (`StreamableHttpServerConfig::default().with_legacy_session_mode(false).with_json_response(true).with_max_request_body_bytes(65_536)`) at `/mcp` alongside `GET /healthz` (`200 OK` for Docker/Azure health probes). Stateless JSON responses avoid long-lived SSE streams. Because `rmcp 3.13` defaults `allowed_hosts` to loopback-only hosts, configure `MCP_ALLOWED_HOSTS` (e.g., `*` or the Container App hostname) for container & cloud ingress.
 * **Stdio Mode (`--stdio`):** Runs `rmcp` over standard input/output for direct local testing in Claude Desktop or Cursor without Docker.
 
 ### CPU Isolation & Compute Guardrails
@@ -244,7 +244,7 @@ assert!(output_validator.is_valid(&result["structuredContent"]));
   * When **unset** (local Docker PoC), `POST /mcp` is directly accessible for fast testing.
   * When **set** (Azure deployment), Axum middleware requires `X-Internal-Gateway-Secret` to match using constant-time comparison, returning `401 Unauthorized` otherwise. `/healthz` stays unauthenticated for Container Apps liveness/readiness probes.
 * **In-Process Rate Limiter (`tower_governor`):**
-  * Controlled via `MCP_RATE_LIMIT_RPM` (optional). Uses a custom key extractor: `Ocp-Apim-Subscription-Key` -> `X-Forwarded-For` -> peer socket IP, preventing all APIM traffic from colliding on a single gateway IP bucket.
+  * Controlled via `MCP_RATE_LIMIT_RPM` (optional). Uses a custom key extractor: `Ocp-Apim-Subscription-Key` -> `X-Forwarded-For` -> peer socket IP, so that clients behind the Container Apps ingress do not share one bucket. (The first header matters only if APIM is added later.)
 
 ---
 
@@ -312,69 +312,43 @@ services:
 
 ## 7. Phase 2: Azure Deployment (MSDN Subscription)
 
-Once the local Docker PoC is verified, deploy the exact image to Azure without code changes:
+Deployed on 2026-12-18 with [`tools/rustingale-mcp/deploy/azure.sh`](tools/rustingale-mcp/deploy/azure.sh). Step-by-step instructions, secret management, and client setup are in the [deployment guide](tools/rustingale-mcp/deploy/README.md).
 
 ### Topology
 ```text
-[MCP Client (Claude / Cursor / Custom Agent)]
-       │  HTTPS + Ocp-Apim-Subscription-Key
+[MCP Client (Claude Code / Codex / Gemini / Custom Agent)]
+       │  HTTPS + X-Internal-Gateway-Secret
        ▼
-[Azure API Management (Consumption Tier)]  ──► Rate limits, monthly quotas, injects X-Internal-Gateway-Secret
-       │  HTTPS
+[Azure Container Apps (Consumption Plan)]  ──► Checks the secret, rate-limits, scales 0..1
+       │  pulls the image
        ▼
-[Azure Container Apps (Consumption Plan)]  ──► Validates X-Internal-Gateway-Secret, scales 0..3
+[ghcr.io (public image, tagged by commit)]
 ```
+
+### What Changed From the Original Plan
+| Original plan | Deployed | Reason |
+| :--- | :--- | :--- |
+| API Management (Consumption) in front | Clients call the Container App directly | The planned `rate-limit-by-key` and `quota-by-key` policies are not listed as available in the Consumption tier ([rate limit](https://learn.microsoft.com/en-us/azure/api-management/rate-limit-by-key-policy), [quota](https://learn.microsoft.com/en-us/azure/api-management/quota-by-key-policy)). The server already checks a secret and limits requests |
+| APIM injects the secret | Each client sends the secret | No gateway |
+| One API key per client, monthly quotas | One shared secret, 120 requests/minute per client address | Enough for personal use |
+| 0.25 vCPU, 0.5 GiB | 0.5 vCPU, 1 GiB | Tested with four maximum-size path downloads at once |
+| 0 to 3 replicas | 0 to 1 replica | Curve IDs are cached in memory and not shared between replicas |
+| Azure Monitor logs | Live log streaming only | Avoids a Log Analytics workspace |
 
 ### Cost Estimate (MSDN Credits)
 | Azure Resource | Tier / SKU | Purpose | Monthly Cost (MSDN) |
 | :--- | :--- | :--- | :--- |
-| **Azure Container Apps** | Consumption (`0.25 vCPU`, `0.5 GiB`, `minReplicas: 0`) | Pure-Rust `rustingale-mcp` binary | **$0.00** (Always Free grant: 180k vCPU-sec + 2M req/mo) |
-| **Azure API Management** | Consumption (Serverless) | TLS, API keys, rate limits, quotas | **$0.00** (First 1M calls/mo free; ~$3.50/M after) |
-| **Container Registry** | `ghcr.io` | Hosts multi-stage Docker image | **$0.00** |
-| **Azure Monitor / Logs** | Basic Ingestion (5 GB/mo free) | Container stdout + APIM metrics | **$0.00** |
+| **Azure Container Apps** | Consumption (`0.5 vCPU`, `1 GiB`, `minReplicas: 0`, `maxReplicas: 1`) | Pure-Rust `rustingale-mcp` binary | **$0.00** within the free grant (180k vCPU-sec, 360k GiB-sec, 2M requests: about 100 running hours); then MSDN credit |
+| **Container Registry** | `ghcr.io` | Hosts the public image | **$0.00** |
 
-### Corrected Azure APIM Policy (Consumption Tier)
-Fixes v2's `X-RateLimit-Remaining` bug (explicitly captures `remaining-calls-header-name`) and injects `X-Internal-Gateway-Secret` (using an APIM Named Value) since APIM Consumption has no static IP:
+**MSDN credit protection:** keep the MSDN spending limit enabled. Azure budget alerts at 50% and 80% are still to be set up.
 
-```xml
-<policies>
-    <inbound>
-        <base />
-        <!-- 1. Burst limit: 10 calls/min per key; expose remaining count in header -->
-        <rate-limit-by-key calls="10" renewal-period="60"
-            counter-key="@(context.Subscription.Key)"
-            remaining-calls-header-name="X-RateLimit-Remaining" />
+### Known Limits
+* The secret is shared, so access cannot be revoked or metered for one client.
+* Scale-to-zero clears cached curve IDs; clients must bootstrap again or use inline `CurveInput` variants.
+* `simulate_paths` download links need the secret header, so they do not open in a browser.
+* Clients that can send only `Authorization: Bearer` (such as the Claude API MCP connector) cannot connect.
 
-        <!-- 2. Hard monthly quota: 100 calls/30 days per key -->
-        <quota-by-key calls="100" renewal-period="2592000"
-            counter-key="@(context.Subscription.Key)"
-            remaining-calls-header-name="X-Quota-Remaining" />
-
-        <!-- 3. Cap request body at 64 KB -->
-        <choose>
-            <when condition="@(context.Request.Body?.As<string>(preserveContent: true)?.Length > 65536)">
-                <return-response>
-                    <set-status code="413" reason="Payload Too Large" />
-                    <set-body>{"error": "Request payload exceeds 64KB limit."}</set-body>
-                </return-response>
-            </when>
-        </choose>
-
-        <!-- 4. Authenticate APIM -> Container App (replaces IP lock) -->
-        <set-header name="X-Internal-Gateway-Secret" exists-action="override">
-            <value>{{mcp-gateway-secret}}</value>
-        </set-header>
-    </inbound>
-    <backend>
-        <forward-request timeout="60" />
-    </backend>
-    <outbound>
-        <base />
-    </outbound>
-</policies>
-```
-
-### API Key Distribution & MSDN Safeguards
-* **v1 Launch (Zero Extra Code):** Use APIM Consumption **CLI / Portal invite keys** (`az apim subscription create ... --scope "/products/free-tier"`) or an unauthenticated trial operation rate-limited by `context.Request.IpAddress` (20 calls/month).
-* **Self-Service Later (Optional):** Azure Static Web Apps (Free) + Azure Function with Managed Identity calling APIM Management REST API, gated by Turnstile/reCAPTCHA.
-* **MSDN Credit Protection:** Keep the MSDN Spending Limit enabled, set Azure Budget alerts at 50% and 80%, and always pass `--sku-name Consumption` for APIM.
+### If the Server Is Opened to More Users
+* Accept `Authorization: Bearer <key>` as well, with one named key per client, so that keys can be revoked separately.
+* Add API Management only if quotas, self-service keys, or a developer portal are needed. On the Consumption tier, check each policy's supported tiers first; `rate-limit-by-key` and `quota-by-key` need a higher, paid tier.
