@@ -231,18 +231,48 @@ The old secret stops working when the new version starts.
 Replace `<address>` with your app's address. The server uses the Streamable HTTP transport at
 `/mcp`.
 
-Most examples read the key from an environment variable. Save the key in a file that only you can
-read, and load it in your shell profile (`~/.bashrc` or `~/.zshrc`):
+First [save your key](#save-your-key), then follow the steps for your client. In the file paths below,
+`~` is your home folder: on Windows, `C:\Users\<you>` (`%USERPROFILE%`).
+
+### Save your key
+
+Most examples read the key from an environment variable named `RUSTINGALE_MCP_KEY`.
+
+**macOS and Linux** (on macOS, use `~/.zshrc` instead of `~/.bashrc`). This saves the key in a file
+that only you can read, and loads it in every new terminal:
 
 ```bash
 mkdir -p ~/.config/rustingale-mcp
-(umask 077; read -rsp 'Key: ' key && printf '%s\n' "$key" > ~/.config/rustingale-mcp/key)
+(umask 077; printf 'Key: '; read -rs key && printf '%s\n' "$key" > ~/.config/rustingale-mcp/key)
 echo 'export RUSTINGALE_MCP_KEY="$(cat ~/.config/rustingale-mcp/key)"' >> ~/.bashrc
 ```
 
 Open a new terminal and start the client from it. Programs started from the desktop may not read your
 shell profile; for those, use the header file under
 [Claude Desktop, Cursor and other stdio clients](#claude-desktop-cursor-and-other-stdio-clients).
+
+**Windows**. Run this in PowerShell, not Command Prompt, and paste the key when asked. It saves the key
+as an environment variable for your Windows account:
+
+```powershell
+$secure = Read-Host 'Key' -AsSecureString
+$env:RUSTINGALE_MCP_KEY = [Net.NetworkCredential]::new('', $secure).Password
+[Environment]::SetEnvironmentVariable('RUSTINGALE_MCP_KEY', $env:RUSTINGALE_MCP_KEY, 'User')
+$env:RUSTINGALE_MCP_KEY.Length    # should print 68
+```
+
+Programs read the variable when they start, so close and reopen your terminal, editor and client. If
+an app still does not see it, sign out of Windows and in again. Windows keeps the key unencrypted in
+your account's settings, where any program you run can read it. To remove it:
+
+```powershell
+[Environment]::SetEnvironmentVariable('RUSTINGALE_MCP_KEY', $null, 'User')
+```
+
+If your client runs inside WSL, follow the Linux steps in the WSL terminal instead. WSL does not see
+this Windows variable.
+
+**On every system:**
 
 - Never commit a key or paste it into a prompt. Put the variable's name in shared config files.
 - For agents that run elsewhere, keep the key in that platform's secret store (GitHub Actions secrets,
@@ -262,12 +292,21 @@ shell profile; for those, use the header file under
 
 ### Claude Code
 
+macOS and Linux:
+
 ```bash
 claude mcp add --transport http rustingale-azure https://<address>/mcp \
   --header 'Authorization: Bearer ${RUSTINGALE_MCP_KEY}'
 ```
 
-The single quotes matter: they store the variable's name instead of its value. If the variable is not
+Windows, in PowerShell. The command is the same, on one line:
+
+```powershell
+claude mcp add --transport http rustingale-azure https://<address>/mcp --header 'Authorization: Bearer ${RUSTINGALE_MCP_KEY}'
+```
+
+The single quotes matter: they store the variable's name instead of its value. (Command Prompt does not
+understand single quotes; use PowerShell.) If the variable is not
 set when Claude Code starts, it sends the text `${RUSTINGALE_MCP_KEY}` and the server answers
 `401`.
 
@@ -335,15 +374,31 @@ harness, and VS Code's docs say the Local harness that supports it will be remov
 
 [`mcp-remote`](https://github.com/punkpeye/mcp-remote) is a third-party program that connects clients
 that start a local command to a remote server. It needs Node.js, and it handles your key, so the
-version is pinned. Write the header to a file:
+version is pinned.
+
+**1. Write the header to a file.** macOS and Linux:
 
 ```bash
 (umask 077; printf 'Authorization: Bearer %s\n' \
   "$(cat ~/.config/rustingale-mcp/key)" > ~/.config/rustingale-mcp/headers.txt)
 ```
 
-Then add this to the client's MCP config (Claude Desktop: `claude_desktop_config.json`; Cursor:
-`~/.cursor/mcp.json`), with the full path to the file:
+Windows, in PowerShell:
+
+```powershell
+$dir = "$env:USERPROFILE\.config\rustingale-mcp"
+New-Item -ItemType Directory -Force $dir | Out-Null
+"Authorization: Bearer $env:RUSTINGALE_MCP_KEY" | Set-Content -Encoding ascii "$dir\headers.txt"
+```
+
+**2. Open the client's MCP config.**
+
+| Client | macOS | Windows |
+| :--- | :--- | :--- |
+| Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` | `%APPDATA%\Claude\claude_desktop_config.json` |
+| Cursor | `~/.cursor/mcp.json` | `%USERPROFILE%\.cursor\mcp.json` |
+
+**3. Add the server**, with the full path to the header file. macOS and Linux:
 
 ```json
 {
@@ -359,6 +414,49 @@ Then add this to the client's MCP config (Claude Desktop: `claude_desktop_config
   }
 }
 ```
+
+Windows. Use forward slashes in the path, because a single backslash is not valid in JSON:
+
+```json
+{
+  "mcpServers": {
+    "rustingale": {
+      "command": "npx",
+      "args": [
+        "-y", "mcp-remote@0.19.0", "https://<address>/mcp",
+        "--header-file", "C:/Users/you/.config/rustingale-mcp/headers.txt",
+        "--no-oauth"
+      ]
+    }
+  }
+}
+```
+
+If the client's log says that `npx` cannot be found or started, set `"command"` to `"cmd"` and put
+`"/c", "npx",` at the start of `"args"`.
+
+**If your Windows user name contains a space**, the path above can be split in two, because some
+clients do not quote arguments. Pass the key through `env` instead, without a space after the colon.
+The config file then holds the key itself, so do not share it:
+
+```json
+{
+  "mcpServers": {
+    "rustingale": {
+      "command": "npx",
+      "args": [
+        "-y", "mcp-remote@0.19.0", "https://<address>/mcp",
+        "--header", "Authorization:${AUTH_HEADER}",
+        "--no-oauth"
+      ],
+      "env": { "AUTH_HEADER": "Bearer <key>" }
+    }
+  }
+}
+```
+
+**4. Quit the client completely and start it again.** On Windows, closing Claude Desktop's window can
+leave it running; quit it from its icon near the clock.
 
 Cursor may also accept a remote server with headers directly. Its documentation was not available
 when this was written, so that is not covered here.
@@ -425,7 +523,7 @@ Add a custom connector, choose **API key** and paste the key. It must be sent as
 
 | Symptom | Cause and fix |
 | :--- | :--- |
-| `401` | The key is missing, wrong, replaced or revoked. Check that the client can see `RUSTINGALE_MCP_KEY` |
+| `401` | The key is missing, wrong, replaced or revoked. Check that the client can see `RUSTINGALE_MCP_KEY`: open a new terminal, and run `echo ${#RUSTINGALE_MCP_KEY}` (macOS, Linux) or `$env:RUSTINGALE_MCP_KEY.Length` (PowerShell). It should print 68 |
 | `403` | The request used a host name other than the app's own |
 | `429` | Over a limit; the message says which, except for the 120 requests a minute per address. Wait, or create the key again with higher limits |
 | The app does not start after a change to the keys | The key list is invalid. The log says why |
@@ -441,7 +539,13 @@ the one made for `mcp-remote`):
 curl -fH @"$HOME/.config/rustingale-mcp/headers.txt" -o paths.csv "<download link>"
 ```
 
-Test a deployed server at any time:
+On Windows, in PowerShell. Type `curl.exe`, because `curl` can be a different command there:
+
+```powershell
+curl.exe -f -H "@$env:USERPROFILE\.config\rustingale-mcp\headers.txt" -o paths.csv "<download link>"
+```
+
+Test a deployed server at any time (for the owner; on Windows, run the scripts in this folder in WSL):
 
 ```bash
 tools/rustingale-mcp/deploy/smoke-test.sh https://<address> ~/.config/rustingale-mcp/gateway-secret
