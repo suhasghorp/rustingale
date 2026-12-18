@@ -205,7 +205,7 @@ async fn all_eight_tools_enforce_input_and_output_json_schemas() {
     let tools = list_resp["result"]["tools"]
         .as_array()
         .expect("tools array");
-    assert_eq!(tools.len(), 8, "Expected 8 MCP tools");
+    assert_eq!(tools.len(), 9, "Expected 9 MCP tools");
 
     let mut input_validators = HashMap::new();
     let mut output_validators = HashMap::new();
@@ -554,8 +554,8 @@ async fn lazy_mode_minimizes_tools_list_and_chains_search_describe_execute() {
 
     assert_eq!(
         lazy_tools.len(),
-        3,
-        "Default /mcp (Lazy) endpoint must expose only 3 meta-tools"
+        4,
+        "Default /mcp (Lazy) endpoint must expose only get_market_data and 3 meta-tools"
     );
     assert!(
         lazy_bytes < full_bytes / 4,
@@ -568,7 +568,12 @@ async fn lazy_mode_minimizes_tools_list_and_chains_search_describe_execute() {
         .collect();
     assert_eq!(
         lazy_names,
-        BTreeSet::from(["describe_tool", "execute_tool", "search_tools"])
+        BTreeSet::from([
+            "describe_tool",
+            "execute_tool",
+            "get_market_data",
+            "search_tools"
+        ])
     );
 
     for tool in lazy_tools {
@@ -596,7 +601,7 @@ async fn lazy_mode_minimizes_tools_list_and_chains_search_describe_execute() {
     assert_ne!(search_res["isError"], json!(true));
     assert_eq!(
         search_res["structuredContent"]["total_catalog_tools"],
-        json!(21)
+        json!(23)
     );
     let matches = search_res["structuredContent"]["matches"]
         .as_array()
@@ -780,6 +785,7 @@ async fn hybrid_mode_exposes_core_four_plus_meta_tools() {
             "bootstrap_yield_curve",
             "describe_tool",
             "execute_tool",
+            "get_market_data",
             "price_bond",
             "price_interest_rate_swap",
             "price_vanilla_option",
@@ -1351,7 +1357,11 @@ async fn market_data_resources_list_read_and_feed_tools_end_to_end() {
     let resources = list_resp["result"]["resources"]
         .as_array()
         .expect("resources array");
-    assert_eq!(resources.len(), 10, "Expected 10 simulated market resources");
+    assert_eq!(
+        resources.len(),
+        21,
+        "Expected 10 embedded and 11 latest simulated market resources"
+    );
 
     let mut uris = BTreeSet::new();
     for res in resources {
@@ -1614,7 +1624,7 @@ async fn test_compute_portfolio_xva_contract_and_path_dependent_portfolio() {
     assert_ne!(search_res["isError"], json!(true), "search: {search_res}");
     assert_eq!(
         search_res["structuredContent"]["total_catalog_tools"],
-        json!(21)
+        json!(23)
     );
     let matches = search_res["structuredContent"]["matches"]
         .as_array()
@@ -1914,7 +1924,7 @@ async fn test_compute_historical_var_contract_and_multi_asset_book() {
     assert_ne!(search_res["isError"], json!(true), "search: {search_res}");
     assert_eq!(
         search_res["structuredContent"]["total_catalog_tools"],
-        json!(21)
+        json!(23)
     );
     let matches = search_res["structuredContent"]["matches"]
         .as_array()
@@ -2152,4 +2162,244 @@ async fn test_compute_historical_var_contract_and_multi_asset_book() {
     )
     .await;
     assert_eq!(bad_res["isError"], json!(true));
+}
+
+#[tokio::test]
+async fn daily_market_data_is_served_by_tool_and_resource() {
+    async fn read_resource(app: &axum::Router, uri: &str) -> Value {
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "resources/read",
+            "params": { "uri": uri }
+        });
+        post_mcp(app, request, &[]).await.1
+    }
+
+    let app = test_app(HttpConfig {
+        allowed_hosts: Some(vec!["*".to_string()]),
+        ..HttpConfig::default()
+    });
+
+    let latest = call_tool(&app, 2, "get_market_data", json!({ "dataset": "sofr_curve" })).await;
+    assert_ne!(latest["isError"], json!(true), "{latest}");
+    let latest = &latest["structuredContent"];
+    assert_eq!(latest["simulated"], json!(true));
+    let day = latest["market_date"].as_str().expect("market_date");
+    assert_eq!(
+        latest["data"]["bootstrap_yield_curve"]["evaluation_date"],
+        json!(day)
+    );
+
+    // Asking for the same day by date, and through the resource URI, gives the same data.
+    let dated = call_tool(
+        &app,
+        3,
+        "get_market_data",
+        json!({ "dataset": "sofr_curve", "date": day }),
+    )
+    .await;
+    assert_eq!(dated["structuredContent"]["data"], latest["data"]);
+    let uri = format!("rustingale://market-data/{day}/sofr-curve");
+    let resource = read_resource(&app, &uri).await;
+    let text = resource["result"]["contents"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("resource text: {resource}"));
+    let parsed: Value = serde_json::from_str(text).expect("JSON payload");
+    assert_eq!(parsed, latest["data"]);
+
+    // The payload prices as is.
+    let priced = call_tool(
+        &app,
+        4,
+        "execute_tool",
+        json!({
+            "name": "bootstrap_yield_curve",
+            "arguments": latest["data"]["bootstrap_yield_curve"]
+        }),
+    )
+    .await;
+    assert_ne!(priced["isError"], json!(true), "{priced}");
+
+    let future = call_tool(
+        &app,
+        5,
+        "get_market_data",
+        json!({ "dataset": "fx_rates", "date": "2999-01-04" }),
+    )
+    .await;
+    assert_eq!(future["isError"], json!(true));
+    for uri in [
+        "rustingale://market-data/2999-01-04/fx-rates",
+        "rustingale://market-data/latest/unknown",
+        "rustingale://market-data/not-a-date/fx-rates",
+    ] {
+        assert!(read_resource(&app, uri).await.get("error").is_some(), "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn historical_var_runs_on_the_daily_simulated_history() {
+    let app = test_app(HttpConfig {
+        allowed_hosts: Some(vec!["*".to_string()]),
+        ..HttpConfig::default()
+    });
+    let var = async |id: u64, arguments: &Value| {
+        call_tool(
+            &app,
+            id,
+            "execute_tool",
+            json!({ "name": "compute_historical_var", "arguments": arguments }),
+        )
+        .await
+    };
+
+    let res = call_tool(
+        &app,
+        1,
+        "get_market_data",
+        json!({ "dataset": "historical_scenarios" }),
+    )
+    .await;
+    assert_ne!(res["isError"], json!(true), "{res}");
+    assert!(
+        res["structuredContent"].to_string().len() < 2_000,
+        "the history itself must not be returned to the model"
+    );
+    let mut arguments = res["structuredContent"]["data"]["compute_historical_var"].clone();
+    arguments["trades"] = json!([
+        {
+            "trade_id": "SPX_CALL",
+            "instrument": {
+                "instrument_type": "european_equity_option",
+                "underlying_id": "SPX",
+                "currency": "USD",
+                "option_type": "call",
+                "position": "long",
+                "quantity": 1000.0,
+                "strike": 110.0,
+                "maturity_date": "2035-01-15"
+            }
+        },
+        {
+            "trade_id": "EUR_FORWARD",
+            "instrument": {
+                "instrument_type": "fx_forward",
+                "foreign_currency": "EUR",
+                "side": "buy_foreign",
+                "foreign_notional": 500_000.0,
+                "strike": 1.10,
+                "maturity_date": "2035-01-15"
+            }
+        }
+    ]);
+
+    let by_date = var(2, &arguments).await;
+    assert_ne!(by_date["isError"], json!(true), "{by_date}");
+    let out = &by_date["structuredContent"]["result"];
+    assert!(out["num_windows"].as_u64().expect("windows") > 250, "{out}");
+    let var_95 = out["var_95"].as_f64().expect("var_95");
+    let var_99 = out["var_99"].as_f64().expect("var_99");
+    assert!(0.0 < var_95 && var_95 <= var_99);
+
+    let mut latest = arguments.clone();
+    latest["scenarios"]["resource_id"] = json!("latest/historical-scenarios");
+    let by_latest = var(3, &latest).await;
+    assert_eq!(
+        by_latest["structuredContent"]["result"]["var_99"],
+        out["var_99"]
+    );
+
+    // A history that ends after the valuation date would leak future market moves.
+    latest["evaluation_date"] = json!("2026-01-15");
+    let look_ahead = var(4, &latest).await;
+    assert_eq!(look_ahead["isError"], json!(true));
+    assert!(look_ahead.to_string().contains("2026-01-15/historical-scenarios"));
+
+    let mut wrong_dataset = arguments;
+    wrong_dataset["scenarios"]["resource_id"] = json!("latest/fx-rates");
+    assert_eq!(var(5, &wrong_dataset).await["isError"], json!(true));
+}
+
+#[tokio::test]
+async fn capfloor_calendar_defaults_to_the_currency() {
+    let app = test_app(HttpConfig {
+        allowed_hosts: Some(vec!["*".to_string()]),
+        ..HttpConfig::default()
+    });
+    let npv = async |currency: &str, calendar: Option<&str>| {
+        let mut arguments = json!({
+            "evaluation_date": "2026-05-27",
+            "start_date": "2026-05-29",
+            // 31 May 2027 is a US holiday but a TARGET business day.
+            "maturity_date": "2027-05-31",
+            "notional": 10_000_000.0,
+            "cap_floor_type": "cap",
+            "cap_rate_decimal": 0.04,
+            "currency": currency,
+            "discount_curve": {
+                "type": "flat",
+                "evaluation_date": "2026-05-27",
+                "rate_decimal": 0.045
+            },
+            "vol_decimal": 0.20
+        });
+        if let Some(calendar) = calendar {
+            arguments["calendar"] = json!(calendar);
+        }
+        let res = call_tool(
+            &app,
+            1,
+            "execute_tool",
+            json!({ "name": "price_capfloor", "arguments": arguments }),
+        )
+        .await;
+        assert_ne!(res["isError"], json!(true), "{res}");
+        res["structuredContent"]["result"]["npv"].as_f64().expect("npv")
+    };
+
+    let usd = npv("USD", None).await;
+    assert_eq!(usd, npv("USD", Some("UnitedStates")).await);
+    assert_ne!(usd, npv("USD", Some("TARGET")).await);
+    assert_eq!(npv("EUR", None).await, npv("EUR", Some("TARGET")).await);
+}
+
+#[tokio::test]
+async fn simulate_paths_matches_its_schemas_and_returns_chart_data() {
+    let app = test_app(HttpConfig {
+        allowed_hosts: Some(vec!["*".to_string()]),
+        ..HttpConfig::default()
+    });
+    let describe = call_tool(
+        &app,
+        1,
+        "describe_tool",
+        json!({ "name": "simulate_paths" }),
+    )
+    .await;
+    let schemas = &describe["structuredContent"];
+    let input = jsonschema::validator_for(&schemas["input_schema"]).expect("input schema");
+    let output = jsonschema::validator_for(&schemas["output_schema"]).expect("output schema");
+
+    for model in [
+        json!({ "model": "black_scholes", "vol_decimal": 0.2 }),
+        json!({
+            "model": "heston", "v0": 0.04, "kappa": 1.8, "theta": 0.048, "sigma": 0.38, "rho": -0.7
+        }),
+    ] {
+        let arguments = json!({ "model": model, "spot": 100.0, "rate_decimal": 0.045 });
+        assert!(input.is_valid(&arguments), "{arguments}");
+        let res = call_tool(
+            &app,
+            2,
+            "execute_tool",
+            json!({ "name": "simulate_paths", "arguments": arguments }),
+        )
+        .await;
+        assert_ne!(res["isError"], json!(true), "{res}");
+        let out = &res["structuredContent"]["result"];
+        assert!(output.is_valid(out), "{out}");
+        assert_eq!(out["num_paths"], json!(10_000));
+        assert!(out.to_string().len() < 20_000, "must stay small enough for a model");
+    }
 }

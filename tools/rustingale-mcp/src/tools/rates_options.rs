@@ -54,10 +54,6 @@ const fn default_usd() -> CurrencyKind {
     CurrencyKind::USD
 }
 
-const fn default_target_cal() -> CalendarKind {
-    CalendarKind::TARGET
-}
-
 const fn default_mod_fol() -> BusinessDayConventionKind {
     BusinessDayConventionKind::ModifiedFollowing
 }
@@ -126,9 +122,9 @@ pub struct PriceSwaptionParams {
     /// Swap currency (default `USD`).
     #[serde(default = "default_usd")]
     pub currency: CurrencyKind,
-    /// Holiday calendar (default `TARGET`).
-    #[serde(default = "default_target_cal")]
-    pub calendar: CalendarKind,
+    /// Holiday calendar (defaults to the calendar of `currency`).
+    #[serde(default)]
+    pub calendar: Option<CalendarKind>,
     /// Business-day convention (default `ModifiedFollowing`).
     #[serde(default = "default_mod_fol")]
     pub convention: BusinessDayConventionKind,
@@ -273,7 +269,7 @@ pub fn run_swaption(
 
     let start = to_ql_date(params.swap_start_date)?;
     let end = to_ql_date(params.swap_maturity_date)?;
-    let cal = params.calendar.into_calendar();
+    let cal = params.currency.calendar_or_default(params.calendar);
     let conv = params.convention.into_ql();
 
     let fixed_schedule = Schedule::new(
@@ -475,9 +471,9 @@ pub struct PriceCapFloorParams {
     /// Currency (default `USD`).
     #[serde(default = "default_usd")]
     pub currency: CurrencyKind,
-    /// Holiday calendar (default `TARGET`).
-    #[serde(default = "default_target_cal")]
-    pub calendar: CalendarKind,
+    /// Holiday calendar (defaults to the calendar of `currency`).
+    #[serde(default)]
+    pub calendar: Option<CalendarKind>,
     /// Coupon frequency (default `Quarterly`).
     #[serde(default = "default_cf_freq")]
     pub frequency: FrequencyKind,
@@ -592,7 +588,7 @@ pub fn run_capfloor(
 
     let start = to_ql_date(params.start_date)?;
     let end = to_ql_date(params.maturity_date)?;
-    let cal = params.calendar.into_calendar();
+    let cal = params.currency.calendar_or_default(params.calendar);
     let dc = params.day_count.into_day_counter();
     let conv = default_mod_fol().into_ql();
 

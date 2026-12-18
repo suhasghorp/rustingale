@@ -1,6 +1,6 @@
 # Rustingale MCP Showcase Prompts
 
-Ready-to-run prompts that demonstrate Rustingale's native Rust quantitative finance engines together with the **10 embedded simulated market-data MCP Resources** and **Lazy Tool Discovery** (`search_tools` → `describe_tool` → `execute_tool`).
+Ready-to-run prompts that demonstrate Rustingale's native Rust quantitative finance engines together with **simulated market data** (10 fixed example datasets, plus a daily market for today or any date in the last two years) and **Lazy Tool Discovery** (`search_tools` → `describe_tool` → `execute_tool`).
 
 For the full mathematical specification, literature references, and parameter calibration details behind the simulated datasets, see [SIMULATED_MARKET_DATA.md](SIMULATED_MARKET_DATA.md).
 
@@ -8,8 +8,8 @@ For the full mathematical specification, literature references, and parameter ca
 
 ## Architecture & Context-Efficiency Highlights
 
-- **Lazy Exposure by Default (`/mcp`):** `rustingale-mcp` serves on `http://localhost:8080/mcp` in `lazy` mode by default, exposing only 3 compact meta-tools (`search_tools`, `describe_tool`, `execute_tool`) up front while keeping all **21 quantitative finance tools** one lookup away. Additional endpoints (`/mcp/all`, `/mcp/hybrid`, `/mcp/lazy`, and `/healthz`) remain available for clients that prefer eager schemas.
-- **Tool-Agnostic Prompts:** None of the prompts below hardcode MCP tool names. The LLM autonomously discovers the embedded market-data resources, searches the Rustingale catalog (`curves`, `credit`, `equity`, `fixed_income`, `market_risk`, `rates`, `schedules`, `volatility`, `xva`), inspects exact JSON schemas via `describe_tool`, and chains tool calls together.
+- **Lazy Exposure by Default (`/mcp`):** `rustingale-mcp` serves on `http://localhost:8080/mcp` in `lazy` mode by default, exposing only `get_market_data` and 3 compact meta-tools (`search_tools`, `describe_tool`, `execute_tool`) up front while keeping all **23 tools** one lookup away. Additional endpoints (`/mcp/all`, `/mcp/hybrid`, `/mcp/lazy`, and `/healthz`) remain available for clients that prefer eager schemas.
+- **Tool-Agnostic Prompts:** Prompts do not need to name MCP tools. The LLM autonomously discovers the embedded market-data resources, searches the Rustingale catalog (`curves`, `credit`, `equity`, `fixed_income`, `market_data`, `market_risk`, `rates`, `schedules`, `volatility`, `xva`), inspects exact JSON schemas via `describe_tool`, and chains tool calls together.
 - **In-Process Curve Caching:** Bootstrapping a yield curve (`bootstrap_yield_curve`) returns a cached `curve_id` that subsequent swaps, bonds, swaptions, caps/floors, and CDS hazard-rate bootstraps reuse without re-bootstrapping or resending market quotes over the wire.
 - **Native Rust Performance:** Multi-curve bootstrapping, Andreasen-Huge local-volatility calibration, Heston/Bates/SABR option pricing, caplet stripping, hazard-rate bootstrapping, and multi-asset correlation pricing execute in milliseconds without Python/C++ FFI overhead.
 
@@ -31,6 +31,12 @@ All 10 JSON payloads are embedded directly into the `rustingale-mcp` server bina
 | `rustingale://market-data/credit-spreads/hy-corp` | High Yield corporate par CDS spreads (1Y–10Y bps, $R=40\%$) | Duffie-Singleton hazard-rate curve |
 | `rustingale://market-data/multi-asset/equity-basket` | Global 4-asset equity basket parameters & PD correlation matrix | Cholesky-verified PD correlation matrix |
 | `rustingale://market-data/historical-scenarios/multi-asset-sim` | 272 correlated daily market snapshots (`USD`, `EUR` curves, `EUR/USD` FX, `SPX` spot & vol) | Historical simulation fat-tail daily generator |
+
+Prompts 1-7 use these fixed files, so their results do not change from day to day.
+
+## Daily Simulated Market (`get_market_data`)
+
+Prompts 8-10 use a market that changes every business day. Ask for "today" or any date in the last two years; the same date always returns the same data. The 11 datasets are also listed as resources under `rustingale://market-data/latest/...`. The values are realistic but do not match the actual market. See [SIMULATED_MARKET_DATA.md](SIMULATED_MARKET_DATA.md#8-daily-simulated-market).
 
 ---
 
@@ -54,7 +60,7 @@ Present the results in a concise executive summary table with key Greeks/risk me
 - **Expected Rustingale Tool Chain:**
   `bootstrap_yield_curve` → `price_interest_rate_swap` → `calibrate_andreasen_huge_surface` → `price_vanilla_option` & `price_stochastic_vol_option` → `strip_capfloor_vol` → `evaluate_swaption_vol_surface` → `price_swaption` & `price_capfloor` → `bootstrap_credit_curve` → `price_basket_option`.
 - **Quant & Analytical Highlights:** Exercises every major asset class in Rustingale in one workflow—dual-regime discounting, arbitrage-free local-vol calibration vs. Heston skew pricing on downside puts, forward optionlet stripping, SABR smile interpolation, ISDA-style credit bootstrapping, and correlated multi-asset pricing.
-- **Context & Speed Advantage:** In lazy mode, the client discovers schemas on the fly without pre-loading 21 verbose tool definitions, while cached `curve_id` handles let the swap, swaption, cap, and CDS calls share bootstrapped discount curves in microseconds.
+- **Context & Speed Advantage:** In lazy mode, the client discovers schemas on the fly without pre-loading every tool definition, while cached `curve_id` handles let the swap, swaption, cap, and CDS calls share bootstrapped discount curves in microseconds.
 
 ---
 
@@ -221,12 +227,114 @@ Tasks:
 
 ---
 
+## Prompt 8: Today's Market vs. Three Months Ago
+
+### Prompt
+```text
+Using Rustingale's simulated market data, compare today's market with the market three months ago:
+
+1. Show the SOFR curve (3M, 2Y, 5Y, 10Y, 30Y), the 10Y Treasury, EUR/USD, the equity index level and 1Y at-the-money vol, and 5Y investment-grade and high-yield CDS spreads on both dates, with the change.
+2. Price a new 5Y $10M payer swap with a 4.75% fixed rate on each date, starting two US business days after the market date, and report NPV and fair rate.
+3. Summarise in three sentences what moved most and how it affected the swap.
+
+State the market dates used, and that the data is simulated.
+```
+
+### Why This Works So Well
+- **Datasets Used:** `sofr_curve`, `treasury_curve`, `fx_rates`, `equity_vol_surface`, `credit_spreads_ig`, and `credit_spreads_hy`, for two dates.
+- **Expected Rustingale Tool Chain:** `get_market_data` (both dates) → `bootstrap_yield_curve` → `price_interest_rate_swap`.
+- **Quant & Analytical Highlights:** Every dataset for a date comes from the same simulated day, so rates, credit, and equity moves can be read together.
+
+---
+
+## Prompt 9: Today's Volatility & Credit Desk Brief
+
+### Prompt
+```text
+Using Rustingale's simulated market data for today:
+
+1. Bootstrap the SOFR curve and strip caplet volatilities from the cap/floor surface.
+2. Evaluate the swaption vol cube at 1Yx5Y and 5Yx10Y, at the money and 100 bps either side.
+3. Calibrate an Andreasen-Huge surface to the equity index option chain, and report the fit and the 1Y skew between the 90% and 110% strikes.
+4. Bootstrap the investment-grade and high-yield credit curves and compare 5Y survival probabilities.
+
+Present one table per section, and state that the data is simulated.
+```
+
+### Why This Works So Well
+- **Datasets Used:** `sofr_curve`, `capfloor_vol_surface`, `swaption_vol_cube`, `equity_vol_surface`, `credit_spreads_ig`, `credit_spreads_hy`.
+- **Expected Rustingale Tool Chain:** `get_market_data` → `bootstrap_yield_curve` → `strip_capfloor_vol` → `evaluate_swaption_vol_surface` → `calibrate_andreasen_huge_surface` → `bootstrap_credit_curve`.
+- **Quant & Analytical Highlights:** Each dataset already contains arguments for its calibration tool, so the model mostly passes them on and changes the queries.
+
+---
+
+## Prompt 10: Historical VaR as of Today and a Past Date
+
+### Prompt
+```text
+Using Rustingale's simulated market history, run a 10-day historical VaR in USD as of today for this portfolio:
+- A $10M payer swap at 4.75%, maturing five years from today.
+- A forward to buy EUR 5M at 1.10, maturing one year from today.
+- Long 20,000 one-year calls on the equity index (SPX), struck at 125.
+
+1. Report 95% and 99% VaR, 99% expected shortfall, and the split by risk class.
+2. Identify the worst 10-day window and the factor that drove it.
+3. Run the same portfolio as of 30 June 2026, using the history that ends on that date, and explain the difference.
+
+State that the data is simulated.
+```
+
+### Why This Works So Well
+- **Datasets Used:** `historical_scenarios`, for two dates.
+- **Expected Rustingale Tool Chain:** `get_market_data` → `compute_historical_var`, once per date.
+- **Quant & Analytical Highlights:** The server loads each 272-day history itself, so no snapshots pass through the model. It rejects a history that does not end on the valuation date, which prevents look-ahead.
+
+---
+
+## Prompt 11: 10,000 Monte Carlo Paths, Charted and Downloadable
+
+### Prompt
+```text
+Using Rustingale's simulated market data for today, take the equity index spot, rate, dividend yield, and Heston parameters from the equity volatility dataset, then:
+
+1. Simulate 10,000 one-year daily paths under Heston, and again under Black-Scholes with the 1Y at-the-money vol.
+2. Draw a fan chart of the Heston percentile bands with a few sample paths on top.
+3. Compare the 1st and 99th percentiles of the two models at one year and explain the difference.
+4. Give me the download links for the full Heston path set.
+
+State that the data is simulated.
+```
+
+### Why This Works So Well
+- **Datasets Used:** `equity_vol_surface`.
+- **Expected Rustingale Tool Chain:** `get_market_data` → `simulate_paths` (once per model).
+- **Quant & Analytical Highlights:** The bands use all 10,000 paths, but the model only sees about 1,400 numbers. The full set (about 10 MB in binary) goes straight from the server to the browser or front end.
+
+### Using the Full Path Set in a Front End
+
+`simulate_paths` returns `download.csv_url` and `download.binary_url`. The binary file is the faster one to plot: little-endian 32-bit floats, one row per path, `columns` values per row.
+
+```js
+const { binary_url, rows, columns } = result.download;
+const response = await fetch(binary_url);
+if (!response.ok) throw new Error((await response.json()).error);
+const prices = new Float32Array(await response.arrayBuffer());
+const price = (path, step) => prices[path * columns + step];
+```
+
+- **Nothing is stored.** The link holds the inputs and seed, and the server repeats the simulation, so a link works until the simulation code changes (it then returns `410 Gone`).
+- **Any web page may fetch the files**, but charts drawn inside a chat app may be blocked from doing so. Use the percentile bands and sample paths there.
+- **At most 4 downloads run at once.** Further requests get `503`; retry shortly.
+- **Set `MCP_PUBLIC_BASE_URL`** to the server's public address when deploying. Otherwise links point to `http://localhost:<port>`. In `--stdio` mode there is no HTTP server, so `download` is `null`.
+
+---
+
 ## Prompting & Customization Tips
 
 1. **Lazy vs. Eager MCP Endpoints:**
-   - Default `/mcp` (and `/mcp/lazy`) exposes `search_tools`, `describe_tool`, and `execute_tool`, minimizing context bloat when mixing Rustingale with other MCP servers.
+   - Default `/mcp` (and `/mcp/lazy`) exposes `get_market_data`, `search_tools`, `describe_tool`, and `execute_tool`, minimizing context bloat when mixing Rustingale with other MCP servers.
    - `/mcp/hybrid` exposes core curve/option/bond/swap tools eagerly alongside the discovery tools.
-   - `/mcp/all` exposes all 21 quantitative finance tools eagerly for clients that do not support multi-step schema lookup.
+   - `/mcp/all` exposes 9 tools directly (`get_market_data` and the 8 core pricing and curve tools) for clients that do not support multi-step schema lookup. The other 14 tools are not available on this endpoint; use `/mcp` or `/mcp/hybrid` for those.
 2. **Follow-Up Variations You Can Ask Next:**
    - *"Re-run `compute_historical_var` with `overlapping: false` to compare non-overlapping 10-day VaR/ES sample noise against rolling overlapping windows."* (uses `compute_historical_var`)
    - *"Re-run the 8-trade XVA portfolio using `netting_enabled: false` vs. `netting_enabled: true` and stress the IR–Equity and IR–FX correlations from `[-0.5, +0.5]` to measure Wrong-Way Risk on CVA and 95% PFE."* (uses `compute_portfolio_xva`)

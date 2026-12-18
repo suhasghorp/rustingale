@@ -16,6 +16,7 @@ use crate::tools::{
     credit_curve::{self, BootstrapCreditCurveOutput, BootstrapCreditCurveParams},
     exotic_option::{self, PriceExoticOptionOutput, PriceExoticOptionParams},
     historical_var::{self, ComputeHistoricalVarOutput, ComputeHistoricalVarParams},
+    market_data::{self, GetMarketDataOutput, GetMarketDataParams},
     rates_options::{
         self, PriceCapFloorOutput, PriceCapFloorParams, PriceSwaptionOutput, PriceSwaptionParams,
     },
@@ -24,6 +25,7 @@ use crate::tools::{
         StripCapFloorVolParams,
     },
     schedule::{self, GenerateScheduleOutput, GenerateScheduleParams},
+    simulate_paths::{self, SimulatePathsOutput, SimulatePathsParams},
     stochastic_vol_option::{self, PriceStochasticVolOptionOutput, PriceStochasticVolOptionParams},
     swap::{self, PriceSwapOutput, PriceSwapParams},
     vanilla_option::{
@@ -207,6 +209,16 @@ impl ToolRegistry {
     pub fn default_catalog() -> Self {
         Self {
             entries: vec![
+                ToolCatalogEntry::entry::<GetMarketDataParams, GetMarketDataOutput>(
+                    "get_market_data",
+                    "market_data",
+                    "Get simulated market data (curves, FX, vol surfaces, credit spreads, equity basket, VaR history) for today or a date in the last two years.",
+                    &[
+                        "market", "data", "today", "latest", "quotes", "sofr", "treasury", "eur",
+                        "fx", "spot", "vol", "surface", "cds", "spreads", "basket", "simulated", "history",
+                    ],
+                    |args, cache| dispatch_typed(args, cache, |p, _| market_data::run(p)),
+                ),
                 ToolCatalogEntry::entry::<GenerateScheduleParams, GenerateScheduleOutput>(
                     "generate_schedule",
                     "schedules",
@@ -505,6 +517,16 @@ impl ToolRegistry {
                         "rates",
                     ],
                     |args, cache| dispatch_typed(args, cache, rates_options::run_capfloor),
+                ),
+                ToolCatalogEntry::entry::<SimulatePathsParams, SimulatePathsOutput>(
+                    "simulate_paths",
+                    "equity",
+                    "Simulate up to 10,000 Monte Carlo price paths (Black-Scholes or Heston): percentile bands and sample paths for charting, plus CSV/binary links to every path.",
+                    &[
+                        "monte_carlo", "simulation", "paths", "plot", "chart", "fan", "bands",
+                        "percentile", "gbm", "black-scholes", "heston", "fx", "download", "csv",
+                    ],
+                    |args, cache| dispatch_typed(args, cache, |p, _| simulate_paths::run(p)),
                 ),
                 ToolCatalogEntry::entry::<ComputePortfolioXvaParams, ComputePortfolioXvaOutput>(
                     "compute_portfolio_xva",

@@ -92,10 +92,6 @@ const fn default_swaption_vol_type() -> SmileVolTypeKind {
     SmileVolTypeKind::ShiftedLognormal
 }
 
-const fn default_target_cal() -> CalendarKind {
-    CalendarKind::TARGET
-}
-
 const fn default_mod_fol() -> BusinessDayConventionKind {
     BusinessDayConventionKind::ModifiedFollowing
 }
@@ -110,9 +106,9 @@ const fn default_act365() -> DayCountKind {
 pub struct EvaluateSwaptionVolParams {
     /// Valuation / evaluation date (YYYY-MM-DD).
     pub evaluation_date: NaiveDate,
-    /// Holiday calendar for option expiry dates (default `TARGET`).
-    #[serde(default = "default_target_cal")]
-    pub calendar: CalendarKind,
+    /// Holiday calendar for option expiry dates (defaults to the calendar of `sabr_cube.currency`, or `TARGET` without a cube).
+    #[serde(default)]
+    pub calendar: Option<CalendarKind>,
     /// Business-day convention for option expiry dates (default `ModifiedFollowing`).
     #[serde(default = "default_mod_fol")]
     pub convention: BusinessDayConventionKind,
@@ -253,7 +249,11 @@ pub fn run_swaption_vol(
     params.validate()?;
 
     let eval_date = to_ql_date(params.evaluation_date)?;
-    let cal = params.calendar.into_calendar();
+    // The cube's swap index only fixes on its own currency's business days.
+    let cal = match &params.sabr_cube {
+        Some(cube) => cube.currency.calendar_or_default(params.calendar),
+        None => params.calendar.unwrap_or(CalendarKind::TARGET).into_calendar(),
+    };
     let bdc = params.convention.into_ql();
     let dc = params.day_count.into_day_counter();
 
@@ -447,9 +447,9 @@ pub struct CapFloorVolQuery {
 pub struct StripCapFloorVolParams {
     /// Valuation / evaluation date (YYYY-MM-DD).
     pub evaluation_date: NaiveDate,
-    /// Holiday calendar for cap/floor surface dates (default `TARGET`).
-    #[serde(default = "default_target_cal")]
-    pub calendar: CalendarKind,
+    /// Holiday calendar for cap/floor surface dates (defaults to the calendar of `currency`).
+    #[serde(default)]
+    pub calendar: Option<CalendarKind>,
     /// Business-day convention (default `ModifiedFollowing`).
     #[serde(default = "default_mod_fol")]
     pub convention: BusinessDayConventionKind,
@@ -750,7 +750,7 @@ pub fn run_strip_capfloor_vol(
     params.validate()?;
 
     let eval_date = to_ql_date(params.evaluation_date)?;
-    let cal = params.calendar.into_calendar();
+    let cal = params.currency.calendar_or_default(params.calendar);
     let bdc = params.convention.into_ql();
     let dc = params.day_count.into_day_counter();
 

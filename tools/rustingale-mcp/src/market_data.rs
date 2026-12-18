@@ -20,7 +20,7 @@ use rustingale::models::processes::HestonProcess;
 use rustingale::termstructures::black_formula_implied_std_dev;
 use rustingale::termstructures::credit::InterpolatedHazardRateCurve;
 use rustingale::termstructures::yields::ZeroCurve;
-use rustingale::time::daycounters::Actual365Fixed;
+use rustingale::time::daycounters::{Actual360, Actual365Fixed};
 use rustingale::{
     BusinessDayConvention, Date, DayCounter, Exercise, Extrapolator, FlatForward,
     InterestRateIndex, MakeSchedule, OptionType, Period, Quote, SimpleQuote, TimeUnit,
@@ -32,7 +32,8 @@ use std::sync::RwLock;
 use crate::tools::common::CurrencyKind;
 use crate::validation::{from_ql_date, parse_tenor, to_ql_date};
 
-const EVAL_DATE_STR: &str = "2026-06-15";
+/// Evaluation date of the fixed datasets embedded from `data/`.
+const EMBEDDED_EVAL_DATE: &str = "2026-06-15";
 
 /// Generated JSON market dataset ready to write to disk and serve as an MCP Resource.
 #[derive(Debug, Clone)]
@@ -44,18 +45,52 @@ pub struct GeneratedDataset {
 }
 
 /// Nelson–Siegel–Svensson parameters for continuous zero/forward rate generation.
-#[derive(Clone, Copy)]
-struct NssParams {
-    beta0: f64,
-    beta1: f64,
-    beta2: f64,
-    beta3: f64,
-    tau1: f64,
-    tau2: f64,
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct NssParams {
+    pub(crate) beta0: f64,
+    pub(crate) beta1: f64,
+    pub(crate) beta2: f64,
+    pub(crate) beta3: f64,
+    pub(crate) tau1: f64,
+    pub(crate) tau2: f64,
 }
 
+/// Market inputs of the Heston option chain; the remaining Heston parameters are fixed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct EquityParams {
+    pub(crate) spot: f64,
+    pub(crate) rate: f64,
+    /// Instantaneous Heston variance.
+    pub(crate) v0: f64,
+}
+
+/// Hazard-rate term structure `lambda(t) = inf - (inf - 0) * exp(-kappa * t)` of a credit tier.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct CreditParams {
+    pub(crate) tier: &'static str,
+    pub(crate) lambda0: f64,
+    pub(crate) lambda_inf: f64,
+    pub(crate) kappa: f64,
+}
+
+/// Baseline investment-grade corporate tier.
+pub(crate) const INVESTMENT_GRADE: CreditParams = CreditParams {
+    tier: "investment-grade",
+    lambda0: 0.0065,
+    lambda_inf: 0.028,
+    kappa: 0.18,
+};
+
+/// Baseline high-yield corporate tier.
+pub(crate) const HIGH_YIELD: CreditParams = CreditParams {
+    tier: "high-yield",
+    lambda0: 0.035,
+    lambda_inf: 0.090,
+    kappa: 0.22,
+};
+
 impl NssParams {
-    fn zero_rate(self, t: f64) -> f64 {
+    pub(crate) fn zero_rate(self, t: f64) -> f64 {
         if t <= 1e-8 {
             return self.beta0 + self.beta1;
         }
@@ -69,14 +104,17 @@ impl NssParams {
         self.beta0 + self.beta1 * f1 + self.beta2 * f2 + self.beta3 * f3
     }
 
-    fn discount_factor(self, t: f64) -> f64 {
+    pub(crate) fn discount_factor(self, t: f64) -> f64 {
         (-self.zero_rate(t) * t).exp()
     }
 }
 
-fn eval_ql_date() -> Result<Date, String> {
-    let naive = NaiveDate::parse_from_str(EVAL_DATE_STR, "%Y-%m-%d").map_err(|e| e.to_string())?;
-    to_ql_date(naive)
+/// Calendar date `years` after `eval`, matching the option expiry grid.
+fn years_after(eval: NaiveDate, years: i32) -> Result<NaiveDate, String> {
+    let date = to_ql_date(eval)?
+        .checked_add_period(Period::new(years, TimeUnit::Years))
+        .map_err(|e| e.to_string())?;
+    from_ql_date(date)
 }
 
 fn build_nss_zero_curve(
@@ -138,7 +176,8 @@ fn par_deposit_and_swap_instruments(
             .map_err(|e| e.to_string())?;
         let t0 = dc.year_fraction(eval_date, spot);
         let t1 = dc.year_fraction(eval_date, mat);
-        let delta = dc.year_fraction(spot, mat);
+        // Money-market convention, as bootstrap_yield_curve reads deposit quotes.
+        let delta = DayCounter::new(Actual360::new()).year_fraction(spot, mat);
         let rate = (nss.discount_factor(t0) / nss.discount_factor(t1) - 1.0) / delta;
         instruments.push(json!({
             "type": "deposit",
@@ -196,7 +235,7 @@ fn par_deposit_and_swap_instruments(
     Ok(instruments)
 }
 
-fn round6(x: f64) -> f64 {
+pub(crate) fn round6(x: f64) -> f64 {
     (x * 1_000_000.0).round() / 1_000_000.0
 }
 
@@ -204,12 +243,8 @@ fn round2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
 }
 
-fn generate_sofr_curve(
-    filename: &'static str,
-    regime: &str,
-    nss: NssParams,
-) -> Result<GeneratedDataset, String> {
-    let eval_date = eval_ql_date()?;
+pub(crate) fn sofr_curve(eval: NaiveDate, regime: &str, nss: NssParams) -> Result<Value, String> {
+    let eval_date = to_ql_date(eval)?;
     let instruments = par_deposit_and_swap_instruments(eval_date, nss, CurrencyKind::USD)?;
     let payload = json!({
         "metadata": {
@@ -223,10 +258,10 @@ fn generate_sofr_curve(
                 "tau1": nss.tau1,
                 "tau2": nss.tau2
             },
-            "evaluation_date": EVAL_DATE_STR
+            "evaluation_date": eval
         },
         "bootstrap_yield_curve": {
-            "evaluation_date": EVAL_DATE_STR,
+            "evaluation_date": eval,
             "currency": "USD",
             "day_count": "Actual365Fixed",
             "interpolation": "MonotonicLogCubicDiscount",
@@ -234,53 +269,77 @@ fn generate_sofr_curve(
             "output_tenors": ["3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y"]
         }
     });
-    Ok(GeneratedDataset {
-        filename,
-        json_pretty: serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?,
-    })
+    Ok(payload)
 }
 
-fn generate_treasury_curve(nss: NssParams) -> Result<GeneratedDataset, String> {
-    let eval_date = eval_ql_date()?;
+/// EUR curve quotes. Swaps state their fixed-leg terms because the tool's EUR defaults differ.
+pub(crate) fn eur_curve(eval: NaiveDate, nss: NssParams) -> Result<Value, String> {
+    let eval_date = to_ql_date(eval)?;
+    let mut instruments = par_deposit_and_swap_instruments(eval_date, nss, CurrencyKind::EUR)?;
+    for instrument in &mut instruments {
+        if instrument["type"] == "swap" {
+            instrument["fixed_frequency"] = json!("Semiannual");
+            instrument["fixed_day_count"] = json!("Actual365Fixed");
+        }
+    }
+    Ok(json!({
+        "metadata": {
+            "model": "Nelson-Siegel-Svensson (1994)",
+            "evaluation_date": eval
+        },
+        "bootstrap_yield_curve": {
+            "evaluation_date": eval,
+            "currency": "EUR",
+            "day_count": "Actual365Fixed",
+            "interpolation": "MonotonicLogCubicDiscount",
+            "instruments": instruments,
+            "output_tenors": ["3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y"]
+        }
+    }))
+}
+
+pub(crate) fn treasury_curve(
+    eval: NaiveDate,
+    regime: &str,
+    nss: NssParams,
+) -> Result<Value, String> {
+    let eval_date = to_ql_date(eval)?;
     let instruments = par_deposit_and_swap_instruments(eval_date, nss, CurrencyKind::USD)?;
-    let benchmark_bonds = vec![
-        json!({
-            "issue_date": "2026-06-15",
-            "settlement_date": "2026-06-17",
-            "maturity_date": "2028-06-15",
-            "bond_type": "fixed",
-            "coupon_rate_decimal": round6(nss.zero_rate(2.0)),
-            "frequency": "Semiannual",
-            "day_count": "ActualActualISDA"
-        }),
-        json!({
-            "issue_date": "2026-06-15",
-            "settlement_date": "2026-06-17",
-            "maturity_date": "2031-06-15",
-            "bond_type": "fixed",
-            "coupon_rate_decimal": round6(nss.zero_rate(5.0)),
-            "frequency": "Semiannual",
-            "day_count": "ActualActualISDA"
-        }),
-        json!({
-            "issue_date": "2026-06-15",
-            "settlement_date": "2026-06-17",
-            "maturity_date": "2036-06-15",
-            "bond_type": "fixed",
-            "coupon_rate_decimal": round6(nss.zero_rate(10.0)),
-            "frequency": "Semiannual",
-            "day_count": "ActualActualISDA"
-        }),
-    ];
+    let settlement = from_ql_date(
+        CurrencyKind::USD
+            .default_calendar()
+            .advance(
+                eval_date,
+                2,
+                TimeUnit::Days,
+                BusinessDayConvention::Following,
+                false,
+            )
+            .map_err(|e| e.to_string())?,
+    )?;
+    let benchmark_bonds = [2, 5, 10]
+        .into_iter()
+        .map(|years| {
+            Ok(json!({
+                "issue_date": eval,
+                "settlement_date": settlement,
+                "maturity_date": years_after(eval, years)?,
+                "bond_type": "fixed",
+                "coupon_rate_decimal": round6(nss.zero_rate(f64::from(years))),
+                "frequency": "Semiannual",
+                "day_count": "ActualActualISDA"
+            }))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
 
     let payload = json!({
         "metadata": {
-            "regime": "treasury-normal",
+            "regime": regime,
             "model": "Nelson-Siegel-Svensson (1994)",
-            "evaluation_date": EVAL_DATE_STR
+            "evaluation_date": eval
         },
         "bootstrap_yield_curve": {
-            "evaluation_date": EVAL_DATE_STR,
+            "evaluation_date": eval,
             "currency": "USD",
             "day_count": "ActualActualISDA",
             "interpolation": "MonotonicLogCubicDiscount",
@@ -289,43 +348,120 @@ fn generate_treasury_curve(nss: NssParams) -> Result<GeneratedDataset, String> {
         },
         "benchmark_bonds": benchmark_bonds
     });
-    Ok(GeneratedDataset {
-        filename: "treasury_curve_normal.json",
-        json_pretty: serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?,
-    })
+    Ok(payload)
 }
 
-fn generate_equity_vol_surface() -> Result<GeneratedDataset, String> {
-    let eval_date = eval_ql_date()?;
-    let dc = DayCounter::new(Actual365Fixed::new());
-    let spot = 100.0;
-    let rate = 0.045;
-    let div = 0.015;
-    let (v0, kappa, theta, sigma, rho) = (0.036, 1.8, 0.048, 0.38, -0.70);
+/// Continuous dividend yield of the simulated equity index.
+pub(crate) const EQUITY_DIVIDEND_YIELD: f64 = 0.015;
 
-    let spot_quote: Arc<dyn Quote> = Arc::new(SimpleQuote::new(spot));
-    let r_ts: Arc<dyn YieldTermStructure> =
-        Arc::new(FlatForward::continuous(eval_date, rate, dc.clone()).map_err(|e| e.to_string())?);
-    let q_ts: Arc<dyn YieldTermStructure> =
-        Arc::new(FlatForward::continuous(eval_date, div, dc.clone()).map_err(|e| e.to_string())?);
+const HESTON_KAPPA: f64 = 1.8;
+const HESTON_THETA: f64 = 0.048;
+const HESTON_SIGMA: f64 = 0.38;
+const HESTON_RHO: f64 = -0.70;
 
-    let proc = Arc::new(HestonProcess::new(
-        Arc::clone(&r_ts),
-        Arc::clone(&q_ts),
-        spot_quote,
-        v0,
-        kappa,
-        theta,
-        sigma,
-        rho,
-    ));
-    let model = Arc::new(RwLock::new(
-        HestonModel::new(proc).map_err(|e| format!("HestonModel: {e}"))?,
-    ));
-    let engine = AnalyticHestonEngine::new(model);
+/// Heston pricing engine together with the flat curves it discounts on.
+struct HestonMarket {
+    engine: AnalyticHestonEngine,
+    rate_curve: Arc<dyn YieldTermStructure>,
+    dividend_curve: Arc<dyn YieldTermStructure>,
+    spot: f64,
+}
 
+impl HestonMarket {
+    fn new(eval_date: Date, params: EquityParams) -> Result<Self, String> {
+        let flat = |rate: f64| -> Result<Arc<dyn YieldTermStructure>, String> {
+            let dc = DayCounter::new(Actual365Fixed::new());
+            let curve = FlatForward::continuous(eval_date, rate, dc).map_err(|e| e.to_string())?;
+            Ok(Arc::new(curve))
+        };
+        let rate_curve = flat(params.rate)?;
+        let dividend_curve = flat(EQUITY_DIVIDEND_YIELD)?;
+        let spot_quote: Arc<dyn Quote> = Arc::new(SimpleQuote::new(params.spot));
+        let process = Arc::new(HestonProcess::new(
+            Arc::clone(&rate_curve),
+            Arc::clone(&dividend_curve),
+            spot_quote,
+            params.v0,
+            HESTON_KAPPA,
+            HESTON_THETA,
+            HESTON_SIGMA,
+            HESTON_RHO,
+        ));
+        let model = HestonModel::new(process).map_err(|e| format!("HestonModel: {e}"))?;
+        Ok(Self {
+            engine: AnalyticHestonEngine::new(Arc::new(RwLock::new(model))),
+            rate_curve,
+            dividend_curve,
+            spot: params.spot,
+        })
+    }
+
+    fn price(&self, option_type: OptionType, strike: f64, expiry: Date) -> Result<f64, String> {
+        let option = VanillaOption::new(
+            PlainVanillaPayoff::new(option_type, strike),
+            Exercise::european(expiry),
+        );
+        self.engine
+            .calculate(&option)
+            .map(|results| results.value)
+            .map_err(|e| format!("Heston {option_type:?} failed: {e}"))
+    }
+
+    /// Black volatility implied by the Heston price of a call, `call_price`.
+    fn implied_vol(
+        &self,
+        eval_date: Date,
+        strike: f64,
+        expiry: Date,
+        call_price: f64,
+    ) -> Result<f64, String> {
+        let t = DayCounter::new(Actual365Fixed::new()).year_fraction(eval_date, expiry);
+        let df_r = self
+            .rate_curve
+            .discount(expiry, true)
+            .map_err(|e| e.to_string())?;
+        let df_q = self
+            .dividend_curve
+            .discount(expiry, true)
+            .map_err(|e| e.to_string())?;
+        let forward = self.spot * df_q / df_r;
+        let std_dev = black_formula_implied_std_dev(
+            OptionType::Call,
+            strike,
+            forward,
+            call_price,
+            df_r,
+            0.0,
+            None,
+            1e-9,
+            200,
+        )
+        .map_err(|e| format!("IV inversion failed at ({expiry}, {strike}): {e}"))?;
+        Ok(round6(std_dev / t.sqrt()))
+    }
+}
+
+/// One-year at-the-money volatility, equal to that point of [`equity_vol_surface`].
+pub(crate) fn one_year_atm_vol(eval: NaiveDate, params: EquityParams) -> Result<f64, String> {
+    let eval_date = to_ql_date(eval)?;
+    let expiry = to_ql_date(years_after(eval, 1)?)?;
+    let strike = round2(params.spot);
+    let market = HestonMarket::new(eval_date, params)?;
+    let call = market.price(OptionType::Call, strike, expiry)?;
+    market.implied_vol(eval_date, strike, expiry, call)
+}
+
+pub(crate) fn equity_vol_surface(eval: NaiveDate, params: EquityParams) -> Result<Value, String> {
+    let eval_date = to_ql_date(eval)?;
+    let EquityParams { spot, rate, v0 } = params;
+    let div = EQUITY_DIVIDEND_YIELD;
+    let (kappa, theta, sigma, rho) = (HESTON_KAPPA, HESTON_THETA, HESTON_SIGMA, HESTON_RHO);
+    let strike_at = |moneyness_pct: f64| round2(spot * moneyness_pct / 100.0);
+    let market = HestonMarket::new(eval_date, params)?;
+
+    let query_expiry = years_after(eval, 1)?;
     let expiry_tenors = ["3M", "6M", "1Y", "18M", "2Y"];
-    let strikes = [80.0, 85.0, 90.0, 95.0, 100.0, 105.0, 110.0, 115.0, 120.0];
+    let strikes = [80.0, 85.0, 90.0, 95.0, 100.0, 105.0, 110.0, 115.0, 120.0].map(strike_at);
     let mut expiry_dates = Vec::with_capacity(expiry_tenors.len());
     let mut expiry_strs = Vec::with_capacity(expiry_tenors.len());
     for t_str in expiry_tenors {
@@ -340,43 +476,12 @@ fn generate_equity_vol_surface() -> Result<GeneratedDataset, String> {
     let mut option_chain = Vec::with_capacity(strikes.len() * expiry_dates.len());
 
     for (c_idx, &exp_d) in expiry_dates.iter().enumerate() {
-        let t = dc.year_fraction(eval_date, exp_d);
-        let df_r = r_ts.discount(exp_d, true).map_err(|e| e.to_string())?;
-        let df_q = q_ts.discount(exp_d, true).map_err(|e| e.to_string())?;
-        let fwd = spot * df_q / df_r;
         let exp_str = from_ql_date(exp_d)?.to_string();
 
         for (r_idx, &k) in strikes.iter().enumerate() {
-            let call_opt = VanillaOption::new(
-                PlainVanillaPayoff::new(OptionType::Call, k),
-                Exercise::european(exp_d),
-            );
-            let put_opt = VanillaOption::new(
-                PlainVanillaPayoff::new(OptionType::Put, k),
-                Exercise::european(exp_d),
-            );
-            let call_mid = engine
-                .calculate(&call_opt)
-                .map_err(|e| format!("Heston call failed: {e}"))?
-                .value;
-            let put_mid = engine
-                .calculate(&put_opt)
-                .map_err(|e| format!("Heston put failed: {e}"))?
-                .value;
-
-            let std_dev = black_formula_implied_std_dev(
-                OptionType::Call,
-                k,
-                fwd,
-                call_mid,
-                df_r,
-                0.0,
-                None,
-                1e-9,
-                200,
-            )
-            .map_err(|e| format!("IV inversion failed at ({exp_str}, {k}): {e}"))?;
-            let iv = round6(std_dev / t.sqrt());
+            let call_mid = market.price(OptionType::Call, k, exp_d)?;
+            let put_mid = market.price(OptionType::Put, k, exp_d)?;
+            let iv = market.implied_vol(eval_date, k, exp_d, call_mid)?;
             vol_matrix[r_idx][c_idx] = iv;
 
             ah_quotes.push(json!({
@@ -406,7 +511,7 @@ fn generate_equity_vol_surface() -> Result<GeneratedDataset, String> {
         "metadata": {
             "ticker": "SPX-SIM",
             "model": "Heston (1993) Analytic Option Chain + Inverted Black IV Surface",
-            "evaluation_date": EVAL_DATE_STR,
+            "evaluation_date": eval,
             "ground_truth_heston": {
                 "spot": spot,
                 "rate_decimal": rate,
@@ -420,7 +525,7 @@ fn generate_equity_vol_surface() -> Result<GeneratedDataset, String> {
             }
         },
         "build_black_vol_surface": {
-            "evaluation_date": EVAL_DATE_STR,
+            "evaluation_date": eval,
             "expiry_dates": expiry_strs,
             "strikes": strikes,
             "vol_matrix": vol_matrix,
@@ -428,13 +533,13 @@ fn generate_equity_vol_surface() -> Result<GeneratedDataset, String> {
             "rate_decimal": rate,
             "dividend_yield_decimal": div,
             "queries": [
-                { "expiry_date": "2027-06-15", "strike": 90.0 },
-                { "expiry_date": "2027-06-15", "strike": 100.0 },
-                { "expiry_date": "2027-06-15", "strike": 110.0 }
+                { "expiry_date": query_expiry, "strike": strike_at(90.0) },
+                { "expiry_date": query_expiry, "strike": strike_at(100.0) },
+                { "expiry_date": query_expiry, "strike": strike_at(110.0) }
             ]
         },
         "calibrate_andreasen_huge_surface": {
-            "evaluation_date": EVAL_DATE_STR,
+            "evaluation_date": eval,
             "spot": spot,
             "rate_decimal": rate,
             "dividend_yield_decimal": div,
@@ -443,22 +548,24 @@ fn generate_equity_vol_surface() -> Result<GeneratedDataset, String> {
             "n_grid_points": 80,
             "quotes": ah_quotes,
             "queries": [
-                { "expiry_date": "2027-06-15", "strike": 90.0 },
-                { "expiry_date": "2027-06-15", "strike": 100.0 },
-                { "expiry_date": "2027-06-15", "strike": 110.0 }
+                { "expiry_date": query_expiry, "strike": strike_at(90.0) },
+                { "expiry_date": query_expiry, "strike": strike_at(100.0) },
+                { "expiry_date": query_expiry, "strike": strike_at(110.0) }
             ]
         },
         "option_chain": option_chain
     });
 
-    Ok(GeneratedDataset {
-        filename: "equity_vol_surface_spx.json",
-        json_pretty: serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?,
-    })
+    Ok(payload)
 }
 
-fn generate_swaption_vol_cube(nss: NssParams) -> Result<GeneratedDataset, String> {
-    let eval_date = eval_ql_date()?;
+/// `vol_scale` multiplies the SABR `alpha`, moving the whole cube up or down.
+pub(crate) fn swaption_vol_cube(
+    eval: NaiveDate,
+    nss: NssParams,
+    vol_scale: f64,
+) -> Result<Value, String> {
+    let eval_date = to_ql_date(eval)?;
     let dc = DayCounter::new(Actual365Fixed::new());
     let discount_curve = build_nss_zero_curve(eval_date, nss)?;
 
@@ -509,7 +616,7 @@ fn generate_swaption_vol_cube(nss: NssParams) -> Result<GeneratedDataset, String
             let swap_len = swap_p.years().map_err(|e| e.to_string())?;
             let nu = (0.42 - 0.015 * tau).max(0.25);
             let rho = -0.15;
-            let alpha = 0.048 - 0.0008 * tau - 0.0005 * swap_len;
+            let alpha = vol_scale * (0.048 - 0.0008 * tau - 0.0005 * swap_len);
             let beta = 0.50;
 
             let smile = NoArbSabrSmileSection::new(
@@ -539,10 +646,10 @@ fn generate_swaption_vol_cube(nss: NssParams) -> Result<GeneratedDataset, String
         "metadata": {
             "currency": "USD",
             "model": "Doust (2012) No-Arbitrage SABR Cube consistent with NSS Normal SOFR",
-            "evaluation_date": EVAL_DATE_STR
+            "evaluation_date": eval
         },
         "evaluate_swaption_vol_surface": {
-            "evaluation_date": EVAL_DATE_STR,
+            "evaluation_date": eval,
             "option_tenors": option_tenors,
             "swap_tenors": swap_tenors,
             "atm_vol_matrix": atm_vol_matrix,
@@ -550,7 +657,7 @@ fn generate_swaption_vol_cube(nss: NssParams) -> Result<GeneratedDataset, String
             "sabr_cube": {
                 "discount_curve": {
                     "type": "bootstrapped",
-                    "evaluation_date": EVAL_DATE_STR,
+                    "evaluation_date": eval,
                     "currency": "USD",
                     "day_count": "Actual365Fixed",
                     "interpolation": "MonotonicLogCubicDiscount",
@@ -569,18 +676,20 @@ fn generate_swaption_vol_cube(nss: NssParams) -> Result<GeneratedDataset, String
         }
     });
 
-    Ok(GeneratedDataset {
-        filename: "swaption_vol_cube_usd.json",
-        json_pretty: serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?,
-    })
+    Ok(payload)
 }
 
-fn generate_capfloor_vol_surface(nss: NssParams) -> Result<GeneratedDataset, String> {
-    let eval_date = eval_ql_date()?;
+/// `vol_scale` multiplies the whole matrix; `atm_anchor` is the strike at the smile's centre.
+pub(crate) fn capfloor_vol_surface(
+    eval: NaiveDate,
+    nss: NssParams,
+    vol_scale: f64,
+    atm_anchor: f64,
+) -> Result<Value, String> {
+    let eval_date = to_ql_date(eval)?;
     let sofr_instruments = par_deposit_and_swap_instruments(eval_date, nss, CurrencyKind::USD)?;
     let option_tenors = ["1Y", "2Y", "3Y", "5Y", "7Y", "10Y"];
     let strikes = [0.02, 0.03, 0.04, 0.05, 0.06];
-    let atm_anchor = 0.042;
 
     let mut vol_matrix = Vec::with_capacity(option_tenors.len());
     for tenor in option_tenors {
@@ -593,7 +702,7 @@ fn generate_capfloor_vol_surface(nss: NssParams) -> Result<GeneratedDataset, Str
             .map(|&k| {
                 let d = k - atm_anchor;
                 let smile = -0.35 * d + 18.0 * d * d;
-                round6((base_atm + smile).max(0.12))
+                round6(((base_atm + smile) * vol_scale).max(0.12))
             })
             .collect();
         vol_matrix.push(row);
@@ -603,16 +712,16 @@ fn generate_capfloor_vol_surface(nss: NssParams) -> Result<GeneratedDataset, Str
         "metadata": {
             "currency": "USD",
             "model": "Term-Consistent Parametric Cap/Floor Smile Matrix",
-            "evaluation_date": EVAL_DATE_STR
+            "evaluation_date": eval
         },
         "strip_capfloor_vol": {
-            "evaluation_date": EVAL_DATE_STR,
+            "evaluation_date": eval,
             "option_tenors": option_tenors,
             "strikes": strikes,
             "vol_matrix": vol_matrix,
             "discount_curve": {
                 "type": "bootstrapped",
-                "evaluation_date": EVAL_DATE_STR,
+                "evaluation_date": eval,
                 "currency": "USD",
                 "day_count": "Actual365Fixed",
                 "interpolation": "MonotonicLogCubicDiscount",
@@ -628,21 +737,21 @@ fn generate_capfloor_vol_surface(nss: NssParams) -> Result<GeneratedDataset, Str
         }
     });
 
-    Ok(GeneratedDataset {
-        filename: "capfloor_vol_surface_usd.json",
-        json_pretty: serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?,
-    })
+    Ok(payload)
 }
 
-fn generate_credit_spreads(
-    filename: &'static str,
-    tier: &str,
-    lambda0: f64,
-    lambda_inf: f64,
-    kappa: f64,
+pub(crate) fn credit_spreads(
+    eval: NaiveDate,
+    credit: CreditParams,
     nss: NssParams,
-) -> Result<GeneratedDataset, String> {
-    let eval_date = eval_ql_date()?;
+) -> Result<Value, String> {
+    let CreditParams {
+        tier,
+        lambda0,
+        lambda_inf,
+        kappa,
+    } = credit;
+    let eval_date = to_ql_date(eval)?;
     let cal = CurrencyKind::USD.default_calendar();
     let dc = DayCounter::new(Actual365Fixed::new());
     let discount_curve = build_nss_zero_curve(eval_date, nss)?;
@@ -706,13 +815,13 @@ fn generate_credit_spreads(
                 "kappa": kappa,
                 "recovery_rate": recovery
             },
-            "evaluation_date": EVAL_DATE_STR
+            "evaluation_date": eval
         },
         "bootstrap_credit_curve": {
-            "evaluation_date": EVAL_DATE_STR,
+            "evaluation_date": eval,
             "discount_curve": {
                 "type": "bootstrapped",
-                "evaluation_date": EVAL_DATE_STR,
+                "evaluation_date": eval,
                 "currency": "USD",
                 "day_count": "Actual365Fixed",
                 "interpolation": "MonotonicLogCubicDiscount",
@@ -724,13 +833,12 @@ fn generate_credit_spreads(
         }
     });
 
-    Ok(GeneratedDataset {
-        filename,
-        json_pretty: serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?,
-    })
+    Ok(payload)
 }
 
-fn generate_multi_asset_basket() -> Result<GeneratedDataset, String> {
+/// `vol_scale` multiplies every asset's base volatility.
+pub(crate) fn equity_basket(eval: NaiveDate, rate: f64, vol_scale: f64) -> Result<Value, String> {
+    let vol = |base: f64| round6(base * vol_scale);
     // 1-factor correlation matrix: C_ij = beta_i * beta_j (i != j), guaranteed strictly PD.
     let loadings = [0.85_f64, 0.88, 0.78, 0.65];
     let n = loadings.len();
@@ -758,28 +866,25 @@ fn generate_multi_asset_basket() -> Result<GeneratedDataset, String> {
             "cholesky_verified": true
         },
         "price_basket_option": {
-            "evaluation_date": EVAL_DATE_STR,
-            "expiry_date": "2027-06-15",
-            "rate_decimal": 0.045,
+            "evaluation_date": eval,
+            "expiry_date": years_after(eval, 1)?,
+            "rate_decimal": rate,
             "option_type": "call",
             "exercise": "european",
             "payoff_type": "average",
             "strike": 100.0,
             "assets": [
-                { "spot": 100.0, "dividend_yield_decimal": 0.015, "vol_decimal": 0.18, "weight": 0.35 },
-                { "spot": 100.0, "dividend_yield_decimal": 0.008, "vol_decimal": 0.23, "weight": 0.30 },
-                { "spot": 100.0, "dividend_yield_decimal": 0.028, "vol_decimal": 0.20, "weight": 0.20 },
-                { "spot": 100.0, "dividend_yield_decimal": 0.018, "vol_decimal": 0.21, "weight": 0.15 }
+                { "spot": 100.0, "dividend_yield_decimal": 0.015, "vol_decimal": vol(0.18), "weight": 0.35 },
+                { "spot": 100.0, "dividend_yield_decimal": 0.008, "vol_decimal": vol(0.23), "weight": 0.30 },
+                { "spot": 100.0, "dividend_yield_decimal": 0.028, "vol_decimal": vol(0.20), "weight": 0.20 },
+                { "spot": 100.0, "dividend_yield_decimal": 0.018, "vol_decimal": vol(0.21), "weight": 0.15 }
             ],
             "correlation_matrix": corr_json,
             "engine": "choi"
         }
     });
 
-    Ok(GeneratedDataset {
-        filename: "multi_asset_basket.json",
-        json_pretty: serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?,
-    })
+    Ok(payload)
 }
 
 /// Generates all 9 deterministic, arbitrage-free simulated market snapshots.
@@ -809,29 +914,75 @@ pub fn generate_all_datasets() -> Result<Vec<GeneratedDataset>, String> {
         tau2: 4.2,
     };
 
-    Ok(vec![
-        generate_sofr_curve("sofr_curve_normal.json", "normal", normal_nss)?,
-        generate_sofr_curve("sofr_curve_inverted.json", "inverted", inverted_nss)?,
-        generate_treasury_curve(treasury_nss)?,
-        generate_equity_vol_surface()?,
-        generate_swaption_vol_cube(normal_nss)?,
-        generate_capfloor_vol_surface(normal_nss)?,
-        generate_credit_spreads(
+    let eval =
+        NaiveDate::parse_from_str(EMBEDDED_EVAL_DATE, "%Y-%m-%d").map_err(|e| e.to_string())?;
+    let equity = EquityParams {
+        spot: 100.0,
+        rate: 0.045,
+        v0: 0.036,
+    };
+
+    let datasets = [
+        (
+            "sofr_curve_normal.json",
+            sofr_curve(eval, "normal", normal_nss)?,
+        ),
+        (
+            "sofr_curve_inverted.json",
+            sofr_curve(eval, "inverted", inverted_nss)?,
+        ),
+        (
+            "treasury_curve_normal.json",
+            treasury_curve(eval, "treasury-normal", treasury_nss)?,
+        ),
+        (
+            "equity_vol_surface_spx.json",
+            equity_vol_surface(eval, equity)?,
+        ),
+        (
+            "swaption_vol_cube_usd.json",
+            swaption_vol_cube(eval, normal_nss, 1.0)?,
+        ),
+        (
+            "capfloor_vol_surface_usd.json",
+            capfloor_vol_surface(eval, normal_nss, 1.0, 0.042)?,
+        ),
+        (
             "credit_spreads_ig.json",
-            "investment-grade",
-            0.0065,
-            0.028,
-            0.18,
-            normal_nss,
-        )?,
-        generate_credit_spreads(
+            credit_spreads(eval, INVESTMENT_GRADE, normal_nss)?,
+        ),
+        (
             "credit_spreads_hy.json",
-            "high-yield",
-            0.035,
-            0.090,
-            0.22,
-            normal_nss,
-        )?,
-        generate_multi_asset_basket()?,
-    ])
+            credit_spreads(eval, HIGH_YIELD, normal_nss)?,
+        ),
+        (
+            "multi_asset_basket.json",
+            equity_basket(eval, equity.rate, 1.0)?,
+        ),
+    ];
+    datasets
+        .into_iter()
+        .map(|(filename, payload)| {
+            Ok(GeneratedDataset {
+                filename,
+                json_pretty: serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_files_are_reproduced_byte_for_byte() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+        let datasets = generate_all_datasets().expect("generate embedded datasets");
+        assert_eq!(datasets.len(), 9);
+        for ds in datasets {
+            let on_disk = std::fs::read_to_string(dir.join(ds.filename)).expect("embedded file");
+            assert_eq!(on_disk, format!("{}\n", ds.json_pretty), "{}", ds.filename);
+        }
+    }
 }

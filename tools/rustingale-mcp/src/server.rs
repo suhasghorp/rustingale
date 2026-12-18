@@ -1,4 +1,4 @@
-//! `rmcp` MCP server wiring all 8 Rustingale quantitative finance tools.
+//! `rmcp` MCP server wiring the Rustingale quantitative finance tools.
 
 use std::env;
 use std::sync::Arc;
@@ -24,11 +24,12 @@ use crate::registry::{
     DescribeToolOutput, DescribeToolParams, ExecuteToolOutput, ExecuteToolParams,
     SearchToolsOutput, SearchToolsParams, ToolRegistry,
 };
-use crate::resources;
+use crate::resources::{self, DatedResource};
 use crate::tools::{
     bond::{self, PriceBondOutput, PriceBondParams},
     credit_curve::{self, BootstrapCreditCurveOutput, BootstrapCreditCurveParams},
     exotic_option::{self, PriceExoticOptionOutput, PriceExoticOptionParams},
+    market_data::{self, GetMarketDataOutput, GetMarketDataParams},
     schedule::{self, GenerateScheduleOutput, GenerateScheduleParams},
     swap::{self, PriceSwapOutput, PriceSwapParams},
     vanilla_option::{
@@ -61,9 +62,9 @@ const ALL_NATIVE_TOOLS: &[&str] = &[
 pub enum ToolExposureMode {
     /// Expose every native tool directly in `tools/list` (legacy mode).
     All,
-    /// Expose 4 core tools directly alongside `search_tools`/`describe_tool`/`execute_tool`.
+    /// Expose 4 core tools and `get_market_data` alongside `search_tools`/`describe_tool`/`execute_tool`.
     Hybrid,
-    /// Expose only `search_tools`, `describe_tool`, and `execute_tool` to minimize context size (default).
+    /// Expose only `get_market_data`, `search_tools`, `describe_tool`, and `execute_tool` to minimize context size (default).
     #[default]
     Lazy,
 }
@@ -140,20 +141,24 @@ impl RustingaleMcpServer {
         T: Send + 'static,
         F: FnOnce(&CurveCache) -> Result<T, String> + Send + 'static,
     {
+        self.run_blocking(work).await.map(Json).map_err(tool_error)
+    }
+
+    /// Runs `work` on a blocking thread once a compute permit is free.
+    async fn run_blocking<T, F>(&self, work: F) -> Result<T, String>
+    where
+        T: Send + 'static,
+        F: FnOnce(&CurveCache) -> Result<T, String> + Send + 'static,
+    {
         let _permit = self
             .compute_semaphore
             .acquire()
             .await
-            .map_err(|_| tool_error("Server compute semaphore closed".into()))?;
+            .map_err(|_| "Server compute semaphore closed".to_string())?;
         let cache = Arc::clone(&self.cache);
-        let result = tokio::task::spawn_blocking(move || work(&cache))
+        tokio::task::spawn_blocking(move || work(&cache))
             .await
-            .map_err(|e| tool_error(format!("Compute task panicked or cancelled: {e}")))?;
-
-        match result {
-            Ok(val) => Ok(Json(val)),
-            Err(msg) => Err(tool_error(msg)),
-        }
+            .map_err(|e| format!("Compute task panicked or cancelled: {e}"))?
     }
 }
 
@@ -163,6 +168,18 @@ fn tool_error(message: String) -> CallToolResult {
 
 #[tool_router]
 impl RustingaleMcpServer {
+    /// Returns simulated market data for today or a recent business day.
+    #[tool(
+        name = "get_market_data",
+        description = "Returns simulated market data for the latest business day, or any date in the last two years: SOFR, Treasury and EUR curves, FX, equity/swaption/cap vol surfaces, IG/HY CDS spreads, and an equity basket. Also provides a one-year history for compute_historical_var. Objects in `data` named after a tool are arguments for that tool. Values are realistic but do not match the actual market."
+    )]
+    async fn get_market_data(
+        &self,
+        Parameters(params): Parameters<GetMarketDataParams>,
+    ) -> Result<Json<GetMarketDataOutput>, CallToolResult> {
+        self.run_compute(move |_| market_data::run(&params)).await
+    }
+
     /// Computes business-day adjusted cashflow dates and accrual year fractions.
     #[tool(
         name = "generate_schedule",
@@ -318,7 +335,8 @@ impl ServerHandler for RustingaleMcpServer {
             Pass interest rates, yields, and volatilities as decimals (e.g. 0.045 for 4.5%) \
             and CDS spreads in basis points (e.g. 150.0 for 150 bps). \
             Curves bootstrapped via bootstrap_yield_curve return a UUID curve_id usable in \
-            subsequent calls, or you may pass an inline flat/bootstrapped curve.";
+            subsequent calls, or you may pass an inline flat/bootstrapped curve. \
+            Call get_market_data for today's or a past day's market; it is simulated, so say so when reporting results.";
 
         let instructions = match self.tool_mode {
             ToolExposureMode::All => format!(
@@ -366,8 +384,15 @@ impl ServerHandler for RustingaleMcpServer {
         request: ReadResourceRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
-        let json = resources::read_resource(&request.uri)
-            .ok_or_else(|| ErrorData::resource_not_found(request.uri.clone(), None))?;
+        let json = if let Some(embedded) = resources::read_resource(&request.uri) {
+            embedded.to_owned()
+        } else {
+            let resource = DatedResource::parse(&request.uri)
+                .ok_or_else(|| ErrorData::resource_not_found(request.uri.clone(), None))?;
+            self.run_blocking(move |_| resource.read())
+                .await
+                .map_err(|message| ErrorData::resource_not_found(message, None))?
+        };
         Ok(ReadResourceResult::new(vec![
             ResourceContents::text(json, request.uri).with_mime_type("application/json"),
         ])

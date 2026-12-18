@@ -13,6 +13,7 @@ use tokio::sync::Semaphore;
 use tracing_subscriber::EnvFilter;
 
 use rustingale_mcp::cache::CurveCache;
+use rustingale_mcp::download::set_public_base_url;
 use rustingale_mcp::http::{HttpConfig, build_router};
 use rustingale_mcp::server::{RustingaleMcpServer, ToolExposureMode};
 
@@ -108,6 +109,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             sweep_cache.sweep_expired();
         }
     });
+
+    let public_url = env::var("MCP_PUBLIC_BASE_URL")
+        .ok()
+        .map(|url| url.trim().to_string())
+        .filter(|url| !url.is_empty());
+    if public_url.is_none() {
+        tracing::warn!("MCP_PUBLIC_BASE_URL is not set; download links will point to localhost");
+    }
+    set_public_base_url(&public_url.unwrap_or_else(|| format!("http://localhost:{port}")));
 
     let config = HttpConfig::from_env();
     let mode_label = config.tool_mode.as_str();

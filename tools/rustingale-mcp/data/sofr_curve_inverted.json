@@ -5,17 +5,17 @@
     "evaluation_date": "2026-06-15",
     "instruments": [
       {
-        "rate_decimal": 0.052852,
+        "rate_decimal": 0.052128,
         "tenor": "1M",
         "type": "deposit"
       },
       {
-        "rate_decimal": 0.050999,
+        "rate_decimal": 0.0503,
         "tenor": "3M",
         "type": "deposit"
       },
       {
-        "rate_decimal": 0.048717,
+        "rate_decimal": 0.04805,
         "tenor": "6M",
         "type": "deposit"
       },

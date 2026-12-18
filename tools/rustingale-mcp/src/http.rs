@@ -26,6 +26,7 @@ use tower_governor::{
 use tower_http::trace::TraceLayer;
 
 use crate::cache::CurveCache;
+use crate::download;
 use crate::server::{RustingaleMcpServer, ToolExposureMode};
 
 /// HTTP server security and transport configuration.
@@ -175,7 +176,7 @@ fn make_mcp_service(
     )
 }
 
-/// Builds the Axum router with `/healthz`, `/mcp`, `/mcp/all`, `/mcp/hybrid`, `/mcp/lazy`, and optional guards.
+/// Builds the Axum router with `/healthz`, `/mcp`, `/mcp/all`, `/mcp/hybrid`, `/mcp/lazy`, `/download/...`, and optional guards.
 pub fn build_router(
     cache: &Arc<CurveCache>,
     compute_semaphore: &Arc<Semaphore>,
@@ -219,7 +220,9 @@ pub fn build_router(
         .nest_service("/mcp/all", all_service)
         .nest_service("/mcp/hybrid", hybrid_service)
         .nest_service("/mcp/lazy", lazy_service)
-        .nest_service("/mcp", default_service);
+        .nest_service("/mcp", default_service)
+        // Merged here so that the rate limit and gateway check also cover downloads.
+        .merge(download::routes(Arc::clone(compute_semaphore)));
 
     if let Some(rpm) = config.rate_limit_rpm {
         let period_ms = (60_000 / rpm.max(1)).max(1);

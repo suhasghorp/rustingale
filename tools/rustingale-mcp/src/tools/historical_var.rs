@@ -31,7 +31,8 @@ use rustingale::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::resources;
+use crate::market_store::{MarketDataset, MarketDate};
+use crate::resources::{self, DatedResource};
 use crate::tools::common::{CalendarKind, CurrencyKind, DayCountKind, FrequencyKind, OptionKind};
 use crate::tools::exotic_option::{AsianAverageKind, BarrierKind, LookbackStyle};
 use crate::tools::xva_portfolio::{
@@ -70,7 +71,9 @@ pub struct HistoricalMarketSnapshot {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoricalScenarioInput {
-    /// Load one of the embedded simulated historical scenario MCP resources (e.g., `"historical-scenarios/multi-asset-sim"`).
+    /// Load a simulated historical scenario resource on the server. For today's or a past day's market use
+    /// `"latest/historical-scenarios"` or `"<YYYY-MM-DD>/historical-scenarios"` with the same `evaluation_date`
+    /// (equity id `SPX`); the fixed example set is `"historical-scenarios/multi-asset-sim"`.
     EmbeddedResource {
         /// Resource suffix or full `rustingale://market-data/...` URI.
         #[serde(default = "default_embedded_resource_id")]
@@ -1217,6 +1220,29 @@ pub fn run(params: &ComputeHistoricalVarParams) -> Result<ComputeHistoricalVarOu
 // Scenario Loading, Market Handles, Compilation, and Pricing Helpers
 // ---------------------------------------------------------------------------
 
+/// Loads a generated history, which must end on the valuation date: a later history would let the
+/// VaR see market moves that had not happened yet.
+fn load_dated_history(
+    uri: &str,
+    evaluation_date: NaiveDate,
+) -> Result<ResourceScenarioFile, String> {
+    let resource = DatedResource::parse(uri)
+        .filter(|resource| resource.dataset() == MarketDataset::HistoricalScenarios)
+        .ok_or_else(|| format!("Unknown historical scenario resource '{uri}'."))?;
+    let history = resource.snapshot()?;
+    let last_day = history.date.get();
+    let valuation_day = MarketDate::resolve(Some(evaluation_date), evaluation_date)?.get();
+    if valuation_day != last_day {
+        return Err(format!(
+            "The history in '{uri}' ends on {last_day}, but evaluation_date is {evaluation_date}. \
+             Use resource_id '{evaluation_date}/{}' or evaluation_date {last_day}.",
+            MarketDataset::HistoricalScenarios.slug()
+        ));
+    }
+    ResourceScenarioFile::deserialize(&*history.data)
+        .map_err(|e| format!("Failed parsing generated history: {e}"))
+}
+
 fn load_scenario_table(
     params: &ComputeHistoricalVarParams,
 ) -> Result<(Vec<Period>, HistoricalScenarioLoader, BTreeSet<CurrencyKind>), String> {
@@ -1228,11 +1254,11 @@ fn load_scenario_table(
                 } else {
                     format!("rustingale://market-data/{resource_id}")
                 };
-                let raw = resources::read_resource(&uri).ok_or_else(|| {
-                    format!("Unknown embedded scenario resource '{uri}'.")
-                })?;
-                let parsed: ResourceScenarioFile = serde_json::from_str(raw)
-                    .map_err(|e| format!("Failed parsing embedded scenarios resource: {e}"))?;
+                let parsed = match resources::read_resource(&uri) {
+                    Some(raw) => serde_json::from_str(raw)
+                        .map_err(|e| format!("Failed parsing embedded scenarios resource: {e}"))?,
+                    None => load_dated_history(&uri, params.evaluation_date)?,
+                };
                 (parsed.pillar_tenors, parsed.snapshots)
             }
             HistoricalScenarioInput::Inline {

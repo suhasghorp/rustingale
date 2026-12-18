@@ -1,6 +1,15 @@
-//! Embedded simulated market-data MCP Resources (`rustingale://market-data/...`).
+//! Simulated market-data MCP Resources (`rustingale://market-data/...`).
+//!
+//! Fixed datasets are embedded in the binary. Dated ones, `latest/<dataset>` and
+//! `<YYYY-MM-DD>/<dataset>`, are generated on demand by the [`MarketStore`].
 
+use chrono::NaiveDate;
 use rmcp::model::Resource;
+
+use crate::market_store::{MarketDataset, MarketSnapshot, MarketStore};
+
+const URI_PREFIX: &str = "rustingale://market-data/";
+const LATEST: &str = "latest";
 
 struct EmbeddedResource {
     uri: &'static str,
@@ -83,7 +92,7 @@ const MARKET_RESOURCES: &[EmbeddedResource] = &[
     },
 ];
 
-/// Lists all embedded simulated market-data MCP [`Resource`] descriptors.
+/// Lists the embedded datasets followed by the latest simulated business day's datasets.
 pub fn list_resources() -> Vec<Resource> {
     MARKET_RESOURCES
         .iter()
@@ -97,7 +106,59 @@ pub fn list_resources() -> Vec<Resource> {
             }
             res
         })
+        .chain(MarketDataset::ALL.into_iter().map(latest_resource))
         .collect()
+}
+
+fn latest_resource(dataset: MarketDataset) -> Resource {
+    let slug = dataset.slug();
+    Resource::new(
+        format!("{URI_PREFIX}{LATEST}/{slug}"),
+        format!("latest_{}", slug.replace('-', "_")),
+    )
+    .with_title(format!("{} (Latest, Simulated)", dataset.title()))
+    .with_description(
+        "Simulated data for the latest business day. Replace `latest` in the URI with a \
+         YYYY-MM-DD date within the last two years for an earlier day.",
+    )
+    .with_mime_type("application/json")
+}
+
+/// Dated dataset addressed by a resource URI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DatedResource {
+    dataset: MarketDataset,
+    /// `None` means the latest business day.
+    date: Option<NaiveDate>,
+}
+
+impl DatedResource {
+    /// Parses `rustingale://market-data/<latest|YYYY-MM-DD>/<dataset>`.
+    pub fn parse(uri: &str) -> Option<Self> {
+        let (day, slug) = uri.strip_prefix(URI_PREFIX)?.split_once('/')?;
+        let date = match day {
+            LATEST => None,
+            _ => Some(day.parse().ok()?),
+        };
+        let dataset = MarketDataset::from_slug(slug)?;
+        Some(Self { dataset, date })
+    }
+
+    /// Dataset the URI points to.
+    pub const fn dataset(self) -> MarketDataset {
+        self.dataset
+    }
+
+    /// Returns the dataset, generating it if needed. Call this from a blocking thread.
+    pub fn snapshot(self) -> Result<MarketSnapshot, String> {
+        MarketStore::global().get(self.dataset, self.date)
+    }
+
+    /// Returns the JSON payload, generating it if needed. Call this from a blocking thread.
+    pub fn read(self) -> Result<String, String> {
+        let snapshot = self.snapshot()?;
+        serde_json::to_string_pretty(&*snapshot.data).map_err(|e| e.to_string())
+    }
 }
 
 /// Looks up the JSON payload for an embedded market-data resource URI.

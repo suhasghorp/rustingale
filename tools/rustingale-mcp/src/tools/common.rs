@@ -187,6 +187,11 @@ impl CurrencyKind {
         }
     }
 
+    /// `requested` calendar, or the currency's default if none was given.
+    pub fn calendar_or_default(self, requested: Option<CalendarKind>) -> Calendar {
+        requested.map_or_else(|| self.default_calendar(), CalendarKind::into_calendar)
+    }
+
     /// Default overnight index for OIS bootstrapping.
     pub fn default_overnight_index(self) -> OvernightIndex {
         match self {
