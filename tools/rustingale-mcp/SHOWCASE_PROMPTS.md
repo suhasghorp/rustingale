@@ -6,6 +6,31 @@ For the full mathematical specification, literature references, and parameter ca
 
 ---
 
+## How to Use These Prompts
+
+Each prompt is split into short steps. Paste **Step 1** into a new chat, wait for the answer, then paste the next step into the same chat. Later steps rely on earlier ones, so keep the order. You can stop after any step, or ask your own questions in between.
+
+If a step says a curve ID is unknown or expired, ask: *"Bootstrap the curves again and carry on."* The server forgets a curve after 30 minutes without use, and whenever it restarts.
+
+| # | Prompt | Topic | Steps |
+| :--- | :--- | :--- | :--- |
+| 1 | [Flagship Multi-Asset Desk Showcase (Full Stack)](#prompt-1-flagship-multi-asset-desk-showcase-full-stack) | Cross-asset | 6 |
+| 2 | [Equity Volatility Surface & Exotic Pricing Showcase](#prompt-2-equity-volatility-surface--exotic-pricing-showcase) | Equity | 3 |
+| 3 | [Fixed Income, Rates Vol & Credit Stress-Test Showcase](#prompt-3-fixed-income-rates-vol--credit-stress-test-showcase) | Rates and credit | 4 |
+| 4 | [Portfolio Unilateral CVA Showcase (Exact Swaption-Replicated Exposure)](#prompt-4-portfolio-unilateral-cva-showcase-exact-swaption-replicated-exposure) | Counterparty risk | 5 |
+| 5 | [Multi-Asset Portfolio Stress-Test & 10-Day 99% VaR Showcase](#prompt-5-multi-asset-portfolio-stress-test--10-day-99-var-showcase) | Market risk | 6 |
+| 6 | [Multi-Asset & Path-Dependent Portfolio XVA Showcase (EPE, ENE, PFE, CVA/DVA & Netting Benefit)](#prompt-6-multi-asset--path-dependent-portfolio-xva-showcase-epe-ene-pfe-cvadva--netting-benefit) | Counterparty risk | 6 |
+| 7 | [Historical Simulation VaR, Expected Shortfall & Tail-Risk Attribution Showcase](#prompt-7-historical-simulation-var-expected-shortfall--tail-risk-attribution-showcase) | Market risk | 5 |
+| 8 | [Today's Market vs. Three Months Ago](#prompt-8-todays-market-vs-three-months-ago) | Daily market | 3 |
+| 9 | [Today's Volatility & Credit Desk Brief](#prompt-9-todays-volatility--credit-desk-brief) | Daily market | 5 |
+| 10 | [Historical VaR as of Today and a Past Date](#prompt-10-historical-var-as-of-today-and-a-past-date) | Daily market, market risk | 3 |
+| 11 | [10,000 Monte Carlo Paths in a Chat Chart](#prompt-11-10000-monte-carlo-paths-in-a-chat-chart) | Paths and charts | 4 |
+| 12 | [Interactive Chart from the Downloaded Paths](#prompt-12-interactive-chart-from-the-downloaded-paths) | Paths and charts (download) | 4 |
+| 13 | [EUR/USD Paths and the Chance of Touching a Level](#prompt-13-eurusd-paths-and-the-chance-of-touching-a-level) | Paths and charts (download) | 4 |
+| 14 | [Price Options from the Paths and Check the Engines](#prompt-14-price-options-from-the-paths-and-check-the-engines) | Paths and charts (download) | 5 |
+
+---
+
 ## Architecture & Context-Efficiency Highlights
 
 - **Lazy Exposure by Default (`/mcp`):** `rustingale-mcp` serves on `http://localhost:8080/mcp` in `lazy` mode by default, exposing only `get_market_data` and 3 compact meta-tools (`search_tools`, `describe_tool`, `execute_tool`) up front while keeping all **23 tools** one lookup away. Additional endpoints (`/mcp/all`, `/mcp/hybrid`, `/mcp/lazy`, and `/healthz`) remain available for clients that prefer eager schemas.
@@ -36,23 +61,53 @@ Prompts 1-7 use these fixed files, so their results do not change from day to da
 
 ## Daily Simulated Market (`get_market_data`)
 
-Prompts 8-10 use a market that changes every business day. Ask for "today" or any date in the last two years; the same date always returns the same data. The 11 datasets are also listed as resources under `rustingale://market-data/latest/...`. The values are realistic but do not match the actual market. See [SIMULATED_MARKET_DATA.md](SIMULATED_MARKET_DATA.md#8-daily-simulated-market).
+Prompts 8-14 use a market that changes every business day. Ask for "today" or any date in the last two years; the same date always returns the same data. The 11 datasets are also listed as resources under `rustingale://market-data/latest/...`. The values are realistic but do not match the actual market. See [SIMULATED_MARKET_DATA.md](SIMULATED_MARKET_DATA.md#8-daily-simulated-market).
 
 ---
 
 ## Prompt 1: Flagship Multi-Asset Desk Showcase (Full Stack)
 
-### Prompt
+**Step 1 of 6: Rates in two regimes**
+
 ```text
-Using the simulated market data resources available on the Rustingale MCP server, run a cross-asset pricing and risk briefing:
+Using the simulated market data resources on the Rustingale MCP server, bootstrap both the normal and the inverted USD SOFR curve. Then price a 5Y $10M payer swap (paying 4.25% fixed vs. SOFR) on each curve. Start every new swap and cap two US business days after the market date.
 
-1. Rates & Regime Comparison: Bootstrap both the normal and inverted USD SOFR curves, then price a 5Y $10M par-like payer swap (paying 4.25% fixed vs. SOFR) under both regimes and compare NPV, fair swap rate, and DV01/basis-point sensitivity.
-2. Equity Volatility Surface & Stochastic Vol: Load the simulated SPX option chain, calibrate an arbitrage-free Andreasen-Huge local volatility surface from the option quotes, and compare a 1Y ATM and 90%-strike put priced under Black-Scholes vs. Heston stochastic volatility using the dataset's underlying parameters.
-3. Rates Volatility & Options: Strip caplet volatilities from the USD cap/floor term vol surface, evaluate the USD swaption SABR vol cube at 1Yx5Y and 5Yx5Y (ATM and +/-100 bps), and price a 1Yx5Y ATM payer swaption alongside a 5Y 4.5% USD interest rate cap.
-4. Credit Risk: Bootstrap both the Investment Grade and High Yield corporate credit curves against the normal SOFR curve, and compare 5Y survival probabilities and hazard rates.
-5. Multi-Asset Exotics: Load the 4-asset global equity basket and correlation matrix, and price a 1Y ATM equal-weight basket call option.
+Compare NPV, fair swap rate, and DV01 in one table.
+```
 
-Present the results in a concise executive summary table with key Greeks/risk metrics and call out any notable regime or model differences.
+**Step 2 of 6: Equity volatility**
+
+```text
+Load the simulated SPX option chain and calibrate an arbitrage-free Andreasen-Huge local volatility surface from its quotes. Report how well it fits.
+
+Then price a 1Y at-the-money put and a 1Y 90%-strike put under Black-Scholes and under Heston, using the dataset's own parameters. Explain the difference between the two models.
+```
+
+**Step 3 of 6: Rates volatility and options**
+
+```text
+Using the normal SOFR curve:
+- Strip caplet volatilities from the USD cap/floor surface.
+- Evaluate the USD swaption SABR cube at 1Yx5Y and 5Yx5Y, at the money and 100 bps either side.
+- Price a 1Yx5Y at-the-money payer swaption and a 5Y 4.5% interest rate cap, both on $10M.
+```
+
+**Step 4 of 6: Credit**
+
+```text
+Bootstrap the investment-grade and high-yield corporate credit curves against the normal SOFR curve. Compare their 5Y survival probabilities and hazard rates.
+```
+
+**Step 5 of 6: Multi-asset option**
+
+```text
+Load the 4-asset global equity basket and its correlation matrix, and price a 1Y at-the-money equal-weight basket call.
+```
+
+**Step 6 of 6: Summary**
+
+```text
+Summarise everything so far in one executive table with the key Greeks and risk measures. Then list the most notable differences between regimes and between models.
 ```
 
 ### Why This Works So Well
@@ -66,13 +121,25 @@ Present the results in a concise executive summary table with key Greeks/risk me
 
 ## Prompt 2: Equity Volatility Surface & Exotic Pricing Showcase
 
-### Prompt
-```text
-Inspect the simulated SPX equity volatility surface and multi-asset basket resources on the Rustingale MCP server, then:
+**Step 1 of 3: Volatility surface**
 
-1. Build a Black variance surface and calibrate an Andreasen-Huge arbitrage-free volatility interpolation surface from the simulated SPX option chain, reporting calibration fit across strikes and maturities.
-2. Price a 1Y 100%-strike up-and-out call (barrier at 120% of spot) and a 1Y Heston stochastic-vol call using the SPX dataset parameters, and compare them against a vanilla Black-Scholes call.
-3. Using the 4-asset equity basket resource, price both an ATM basket call and a multi-asset/worst-of exotic payoff, and explain how correlation drives the value difference.
+```text
+Using the simulated SPX volatility surface on the Rustingale MCP server, build a Black variance surface and calibrate an Andreasen-Huge surface from the option chain. Report the calibration fit across strikes and maturities.
+```
+
+**Step 2 of 3: Barrier and stochastic volatility**
+
+```text
+Using the same SPX dataset's parameters, price these 1Y at-the-money calls and compare them:
+- A vanilla Black-Scholes call.
+- An up-and-out call with its barrier at 120% of spot.
+- A Heston stochastic-volatility call.
+```
+
+**Step 3 of 3: Correlation**
+
+```text
+Load the 4-asset equity basket. Price a 1Y at-the-money basket call and a worst-of call on the same assets, and explain how correlation drives the difference in value.
 ```
 
 ### Why This Works So Well
@@ -85,13 +152,30 @@ Inspect the simulated SPX equity volatility surface and multi-asset basket resou
 
 ## Prompt 3: Fixed Income, Rates Vol & Credit Stress-Test Showcase
 
-### Prompt
-```text
-Using the simulated SOFR (normal vs. inverted), US Treasury, USD swaption/cap-floor vol, and IG/HY credit spread resources on the Rustingale MCP server:
+**Step 1 of 4: Treasury bonds**
 
-1. Bootstrap the US Treasury curve and price the 2Y, 5Y, and 10Y benchmark Treasury bonds (clean/dirty price, yield, and duration/convexity).
-2. Compare the 1Y-10Y discount factors and forward rates between the normal and inverted SOFR regimes, and measure the valuation impact on a 5Y interest rate cap and a 2Yx5Y payer swaption.
-3. Bootstrap the IG and HY CDS curves and report the implied 1Y, 3Y, 5Y, and 10Y cumulative default probabilities for each credit tier.
+```text
+Using the simulated US Treasury data on the Rustingale MCP server, bootstrap the Treasury curve and price the 2Y, 5Y, and 10Y benchmark bonds. Show clean and dirty price, yield, duration, and convexity.
+```
+
+**Step 2 of 4: Two rate regimes**
+
+```text
+Bootstrap the normal and the inverted SOFR curves. Compare their discount factors and forward rates from 1Y to 10Y.
+```
+
+**Step 3 of 4: Effect on rates options**
+
+```text
+Price a 5Y 4.5% interest rate cap and a 2Yx5Y 4.25% payer swaption, both on $10M, on each SOFR curve. Take the volatilities from the simulated cap/floor and swaption datasets. Start every new swap and cap two US business days after the market date.
+
+Explain how the change of regime affects each value.
+```
+
+**Step 4 of 4: Default probabilities**
+
+```text
+Bootstrap the investment-grade and high-yield CDS curves against the normal SOFR curve. Report the cumulative default probabilities at 1Y, 3Y, 5Y, and 10Y for each.
 ```
 
 ### Why This Works So Well
@@ -104,19 +188,42 @@ Using the simulated SOFR (normal vs. inverted), US Treasury, USD swaption/cap-fl
 
 ## Prompt 4: Portfolio Unilateral CVA Showcase (Exact Swaption-Replicated Exposure)
 
-### Prompt
+**Step 1 of 5: Curves and default probabilities**
+
 ```text
-Using the simulated market data resources on the Rustingale MCP server, run a counterparty credit risk and unilateral CVA analysis for a $25M 5-year USD payer interest rate swap (paying 4.25% fixed vs. SOFR) facing two alternative counterparties: an Investment Grade (IG) bank and a High Yield (HY) corporate.
+Using the simulated market data on the Rustingale MCP server, bootstrap the normal USD SOFR curve. Then bootstrap the investment-grade (IG) and high-yield (HY) corporate CDS curves against it, with 40% recovery.
 
-1. Market Setup: Bootstrap the normal USD SOFR curve, and bootstrap both the IG and HY corporate CDS curves against it to extract survival probabilities S(t_i), marginal default probabilities delta_PD_i = S(t_{i-1}) - S(t_i), and recovery rate (R = 40%) at annual grid dates t_i in {1Y, 2Y, 3Y, 4Y}.
-2. Base Valuation: Price the 5Y $25M payer swap on the normal SOFR curve to establish current mark-to-market (MtM) and fair swap rate.
-3. Discounted Expected Positive Exposure (EPE) Profile: Using the exact swaption-replication identity—where discounted expected positive exposure at each future date t_i equals the value of a European payer swaption expiring at t_i into the remaining (5 - t_i)-year swap struck at 4.25%—evaluate the USD swaption SABR volatility cube and price the 1Yx4Y, 2Yx3Y, 3Yx2Y, and 4Yx1Y payer swaptions.
-4. Unilateral CVA Calculation: Combine the discounted EPE profile with the bootstrapped IG and HY marginal default probabilities to compute unilateral CVA:
-   CVA = (1 - R) * sum_i [ SwaptionPV(t_i, 5 - t_i, K) * (S(t_{i-1}) - S(t_i)) ]
-   Report CVA in USD, as a percentage of notional, and as a running credit spread charge (bps/yr) for both IG and HY counterparties.
-5. Regime Stress (Wrong-Way Risk): Re-bootstrap using the inverted SOFR curve, reprice the swap, and discuss how a curve-inversion shock changes MtM exposure and counterparty CVA.
+Show survival probabilities S(t) at 1Y, 2Y, 3Y, and 4Y for both, and the marginal default probability in each year: S(t_{i-1}) - S(t_i).
+```
 
-Present the exposure profile (1Y-4Y), survival curve comparison, and final IG vs. HY CVA summary in clean tables.
+**Step 2 of 5: Price the swap**
+
+```text
+Price a $25M 5-year USD payer swap, paying 4.25% fixed vs. SOFR, on the normal curve. Start it two US business days after the market date. Report NPV and fair swap rate.
+```
+
+**Step 3 of 5: Exposure profile**
+
+```text
+Estimate the swap's discounted expected positive exposure at 1Y, 2Y, 3Y, and 4Y. At each date it equals the value of a European payer swaption that expires then, into the remaining swap, struck at 4.25%.
+
+Take volatilities from the simulated swaption SABR cube at that strike, and price the 1Yx4Y, 2Yx3Y, 3Yx2Y, and 4Yx1Y payer swaptions on $25M. Show the exposure profile in a table.
+```
+
+**Step 4 of 5: CVA**
+
+```text
+Compute unilateral CVA for the IG and the HY counterparty from the exposures and default probabilities above:
+
+CVA = (1 - R) * sum_i [ SwaptionPV(t_i) * (S(t_{i-1}) - S(t_i)) ]
+
+Report it in USD, as a percentage of notional, and as a running spread in bps per year.
+```
+
+**Step 5 of 5: Stress the curve**
+
+```text
+Re-bootstrap with the inverted SOFR curve and reprice the swap and the four swaptions. How do mark-to-market, exposure, and CVA change for each counterparty? Finish with one table comparing IG and HY under both curves.
 ```
 
 ### Why This Works So Well
@@ -131,60 +238,116 @@ Present the exposure profile (1Y-4Y), survival curve comparison, and final IG vs
 
 ## Prompt 5: Multi-Asset Portfolio Stress-Test & 10-Day 99% VaR Showcase
 
-### Prompt
+**Step 1 of 6: Build and value the book**
+
 ```text
-Using the simulated market data resources on the Rustingale MCP server, construct and risk-analyze a cross-asset trading book consisting of:
-- Rates: $10M 5Y USD payer swap (4.25% fixed vs. SOFR) + $5M face value of the 10Y benchmark US Treasury bond
-- Equity Index: Long 1,000 contracts (or $5M notional equivalent) of a 1Y ATM SPX put option (using the simulated SPX vol surface)
-- Multi-Asset Equity: $5M notional of a 1Y ATM equal-weight call on the 4-asset global equity basket
+Using the simulated market data on the Rustingale MCP server, value this trading book with the normal SOFR curve, the Treasury curve, and the SPX volatility surface:
+- A $10M 5Y USD payer swap at 4.25% fixed vs. SOFR.
+- $5M face value of the 10Y benchmark US Treasury bond.
+- A long 1Y at-the-money SPX put on $5M notional.
+- A long 1Y at-the-money equal-weight call on the 4-asset global equity basket, on $5M notional.
 
-Perform the following analytics using Rustingale's pricing and curve engines:
-1. Base Portfolio Valuation & Greeks: Bootstrap the normal SOFR and Treasury curves, build the SPX volatility surface, and compute base MtM plus exact first-order sensitivities (DV01/duration for rates & bonds, Delta/Gamma/Vega for equity options).
-2. Parametric 10-Day 99% VaR: Using the exact Greeks returned by Rustingale, the 4-asset correlation matrix from the basket resource, and reasonable daily factor volatilities (e.g., 8 bps/day parallel rates, implied ATM vol for equities, 1.5 vol-pt/day vega), compute standalone component VaR by asset class, undiversified VaR, and diversified portfolio 10-day 99% VaR.
-3. Full-Revaluation Tail Stress Scenarios: Reprice every position from scratch in Rustingale under two severe scenarios:
-   - Scenario A (Curve Inversion Shock): Switch from the normal SOFR curve to the simulated inverted SOFR curve.
-   - Scenario B (Risk-Off Crash): -15% equity spot shock across SPX and the 4-asset basket, +5% absolute implied volatility shock, and a -50 bps Treasury/SOFR rally.
+Start every new swap and cap two US business days after the market date. Show the value of each position and the total.
+```
 
-Present a portfolio P&L attribution table comparing base MtM, parametric VaR, and full-revaluation stress P&L, highlighting where convexity (bond convexity + option Gamma/Vega) causes full revaluation to diverge from linear Delta/DV01 approximations.
+**Step 2 of 6: Sensitivities**
+
+```text
+Show the first-order risk of each position: DV01 and duration for the swap and the bond, and delta, gamma, and vega for the equity options. If a tool does not return a sensitivity, reprice with a small bump and say so.
+```
+
+**Step 3 of 6: 10-day 99% VaR**
+
+```text
+Compute a parametric 10-day 99% VaR from those sensitivities. Assume 8 bps per day for parallel rate moves, the implied at-the-money vols for equities, and 1.5 vol points per day for volatility. Use the basket dataset's correlation matrix, and state any other correlation you assume.
+
+Report VaR by asset class, the undiversified sum, and the diversified total.
+```
+
+**Step 4 of 6: Curve inversion stress**
+
+```text
+Scenario A: replace the normal SOFR curve with the simulated inverted one and reprice every affected position in full. Show the P&L by position.
+```
+
+**Step 5 of 6: Risk-off stress**
+
+```text
+Scenario B: equities fall 15%, implied volatilities rise 5 points, and Treasury and SOFR rates fall 50 bps. Reprice every position in full. Show the P&L by position.
+```
+
+**Step 6 of 6: Compare**
+
+```text
+Compare the base value, the parametric VaR, and both stress results in one table. Where does full repricing differ most from what the sensitivities predict, and is that due to convexity, gamma, or vega?
 ```
 
 ### Why This Works So Well
 - **Resources Used:** `sofr-curve/normal`, `sofr-curve/inverted`, `treasury-curve/normal`, `equity-vol-surface/spx-sim`, `multi-asset/equity-basket`.
 - **Expected Rustingale Tool Chain:**
   `bootstrap_yield_curve` → `price_interest_rate_swap` → `price_bond` → `build_black_vol_surface` → `price_vanilla_option` → `price_basket_option` (evaluated at base, curve-inverted, and risk-off shocked inputs).
-- **Quant & Analytical Highlights:** Bridges linear risk (parametric 10-day 99% VaR using exact analytical Greeks, DV01s, and the Cholesky-valid basket correlation matrix) with **exact full-revaluation stress testing**—demonstrating Rustingale's fast repricing speed and clearly surfacing second-order convexity, Gamma, and Vega effects during large tail shocks.
+- **Quant & Analytical Highlights:** Bridges linear risk (parametric 10-day 99% VaR using Greeks, DV01s, and the Cholesky-valid basket correlation matrix) with **exact full-revaluation stress testing**—demonstrating Rustingale's fast repricing speed and clearly surfacing second-order convexity, Gamma, and Vega effects during large tail shocks.
 
 ---
 
 ## Prompt 6: Multi-Asset & Path-Dependent Portfolio XVA Showcase (EPE, ENE, PFE, CVA/DVA & Netting Benefit)
 
-### Prompt
+**Step 1 of 6: Curves**
+
 ```text
-Using the simulated market data resources on the Rustingale MCP server, run a full Monte Carlo counterparty credit risk and bilateral XVA simulation (EPE, ENE, 95% PFE, Basel EE/EEE/EPE/EEPE, unilateral CVA, DVA, and Bilateral CVA) for a correlated multi-asset netting set that mixes vanilla and path-dependent derivatives.
+Using the simulated market data on the Rustingale MCP server, bootstrap the normal USD SOFR curve. Against it, bootstrap the high-yield credit curve as the counterparty and the investment-grade credit curve as our own credit, both with 40% recovery. Keep the curve IDs, and use the SOFR dataset's date as the evaluation date from here on.
+```
 
-1. Market & Credit Setup (Cached Curves):
-   - Bootstrap the normal USD SOFR curve from the embedded SOFR resource (`rustingale://market-data/sofr-curve/normal`) and keep its cached `curve_id`; align the portfolio `evaluation_date` (and the 1Y/2Y/3Y/5Y trade dates below) to that resource's reference date.
-   - Bootstrap both the High Yield corporate credit curve (as counterparty credit, 40% recovery) and the Investment Grade corporate credit curve (as our own credit curve, 40% recovery) against that USD SOFR curve using their cached `credit_curve_id`s.
-   - Set up a 2-currency cross-asset simulation (USD base, LGM1F sigma = 0.012, kappa = 0.02; EUR curve at 2.5% flat rate, LGM1F sigma = 0.010, kappa = 0.02, FX spot = 1.10 USD/EUR, FX vol = 12%) plus SPX equity spot = 100 (USD, vol = 25%, dividend yield = 1.5%), with instantaneous correlations: corr(IR USD, FX EUR) = -0.25 and corr(IR USD, EQ SPX) = +0.15.
+**Step 2 of 6: Simulation setup**
 
-2. Netting-Set Portfolio (8 Trades across IR, FX & Path-Dependent Equity/Rates):
-   - `USD_SWAP_5Y`: 5Y $1,000,000 USD payer swap paying 4.0% fixed vs. SOFR.
-   - `USD_BERMUDAN_SWAPTION`: Long 5Y $1,000,000 physical-settled Bermudan payer swaption struck at 4.0%, exercisable annually at 1Y, 2Y, and 3Y.
-   - `EUR_FX_FWD_2Y`: 2Y EUR/USD FX forward buying EUR 500,000 at strike 1.12.
-   - `EUR_FX_CALL_2Y`: Short 2Y EUR/USD FX call on EUR 400,000 notional struck at 1.10.
-   - `SPX_VANILLA_CALL`: Long 1,000-unit 2Y European SPX call struck at 100.
-   - `SPX_BARRIER_UPOUT`: Long 1,000-unit 2Y Up-and-Out SPX call struck at 95 with barrier at 135 and rebate 2.0.
-   - `SPX_ASIAN_ARITH`: Long 1,000-unit 2Y arithmetic-average SPX call struck at 100.
-   - `SPX_LOOKBACK_FIXED`: Long 500-unit 2Y fixed-strike lookback SPX call struck at 100.
+```text
+We will run a portfolio XVA simulation with the settings below. Find the right tool and check its inputs, but do not run it yet.
 
-3. Simulation & Counterparty Risk Analysis:
-   - Run the cross-asset Monte Carlo exposure simulation on a quarterly (`3M`) grid with 1,000 Sobol-Brownian-Bridge paths under close-out netting (`netting_enabled: true`).
-   - Repeat with `netting_enabled: false` (or swap in the IG credit curve for the counterparty) to quantify the close-out netting benefit in both USD and percentage terms.
+- USD base currency: Hull-White/LGM volatility 0.012, mean reversion 0.02.
+- EUR: flat 2.5% curve, volatility 0.010, mean reversion 0.02.
+- EUR/USD: spot 1.10, volatility 12%.
+- SPX: spot 100, volatility 25%, dividend yield 1.5%, in USD.
+- Correlations: USD rates with EUR/USD -0.25; USD rates with SPX +0.15.
+- Quarterly (3M) exposure dates and 1,000 Sobol Brownian-bridge paths.
+```
 
-Present:
-- A portfolio exposure summary (t0 MtM, Peak EPE, Peak ENE, Peak 95% PFE, 1Y Basel EPE/EEPE, unilateral CVA, DVA, Bilateral CVA, unnetted sum of standalone CVAs, and netting benefit).
-- A per-trade breakdown comparing standalone CVA/DVA and peak EPE/ENE across vanilla vs. path-dependent instruments (explaining why the Short FX Call generates ENE/DVA, how barrier knock-out caps PFE/EPE on `SPX_BARRIER_UPOUT` vs. the vanilla call, how Asian averaging dampens exposure variance, and how physical Bermudan exercise extends post-exercise swap exposure).
-- Key milestone dates from the portfolio EPE, ENE, PFE, and Basel EE/EEE time profile.
+**Step 3 of 6: Run the portfolio**
+
+```text
+Run the simulation with close-out netting enabled for these 8 trades:
+
+- USD_SWAP_5Y: 5Y $1,000,000 payer swap at 4.0% fixed vs. SOFR.
+- USD_BERMUDAN_SWAPTION: long $1,000,000 physically settled Bermudan payer swaption at 4.0% on a 5Y swap, exercisable at 1Y, 2Y, and 3Y.
+- EUR_FX_FWD_2Y: 2Y forward buying EUR 500,000 at 1.12.
+- EUR_FX_CALL_2Y: short 2Y EUR/USD call on EUR 400,000 at 1.10.
+- SPX_VANILLA_CALL: long 1,000 2Y European calls at 100.
+- SPX_BARRIER_UPOUT: long 1,000 2Y up-and-out calls at 95, barrier 135, rebate 2.0.
+- SPX_ASIAN_ARITH: long 1,000 2Y arithmetic-average calls at 100.
+- SPX_LOOKBACK_FIXED: long 500 2Y fixed-strike lookback calls at 100.
+
+Summarise today's value, peak EPE, peak ENE, peak 95% PFE, 1Y Basel EPE and EEPE, CVA, DVA, and bilateral CVA.
+```
+
+**Step 4 of 6: Netting benefit**
+
+```text
+Run the same portfolio again with netting disabled. How much does close-out netting reduce CVA, in USD and as a percentage?
+```
+
+**Step 5 of 6: Explain the trades**
+
+```text
+Compare standalone CVA, DVA, peak EPE, and peak ENE for each trade. Explain:
+- Why the short FX call produces ENE and DVA.
+- How the knock-out barrier limits exposure compared with the vanilla call.
+- How averaging reduces the Asian option's exposure.
+- How physical exercise extends the Bermudan swaption's exposure.
+```
+
+**Step 6 of 6: Exposure over time**
+
+```text
+Draw a chart of the netted portfolio's EPE, ENE, and 95% PFE over time, and point out the key dates.
 ```
 
 ### Why This Works So Well
@@ -197,26 +360,46 @@ Present:
 
 ## Prompt 7: Historical Simulation VaR, Expected Shortfall & Tail-Risk Attribution Showcase
 
-### Prompt
+**Step 1 of 5: Run the VaR**
+
 ```text
-Using the embedded multi-asset historical scenarios resource (`rustingale://market-data/historical-scenarios/multi-asset-sim`) on the Rustingale MCP server as of `2025-01-15` (reporting in `USD`), run a full ORE-style Historical Simulation VaR & Expected Shortfall study across a 9-trade linear + path-dependent portfolio:
+Using the historical scenarios resource `rustingale://market-data/historical-scenarios/multi-asset-sim` on the Rustingale MCP server, run a historical simulation VaR as of 2025-01-15, in USD, for this portfolio:
 
-Portfolio (all maturing from `2026-07-15` to `2030-01-15`):
-- `USD_IRS_5Y`: 5Y $2,000,000 USD payer swap paying 4.0% fixed.
-- `XCCY_EUR_USD_5Y`: 5Y cross-currency swap paying EUR 1,000,000 floating (EURIBOR) and receiving USD 1,100,000 floating (USD LIBOR) with initial/final notional exchange.
-- `FXFWD_EUR_2Y`: 2Y EUR/USD FX forward buying EUR 500,000 at strike 1.12.
-- `FXOPT_EUR_CALL`: Long 1.5Y EUR/USD FX call on EUR 400,000 struck at 1.14 (12% FX vol).
-- `USD_CORP_BOND_5Y`: 5Y $1,000,000 USD 5.0% fixed-rate corporate bond with a 120 bps credit spread.
-- `SPX_VANILLA_CALL`: Long 1,000-unit 1.5Y European SPX call struck at 100 (`dividend_yield = 1.5%`).
-- `SPX_BARRIER_UPOUT`: Long 1,000-unit 1.5Y Up-and-Out SPX call struck at 95 with barrier 135 and rebate 2.0.
-- `SPX_ASIAN_ARITH`: Long 1,000-unit 1.5Y arithmetic-average SPX call struck at 98.
-- `SPX_LOOKBACK_FIXED`: Long 500-unit 1.5Y fixed-strike lookback SPX call struck at 100.
+- USD_IRS_5Y: 5Y $2,000,000 payer swap at 4.0% fixed.
+- XCCY_EUR_USD_5Y: 5Y cross-currency swap paying EUR 1,000,000 floating (EURIBOR) and receiving USD 1,100,000 floating (USD LIBOR), with initial and final notional exchange.
+- FXFWD_EUR_2Y: 2Y forward buying EUR 500,000 at 1.12.
+- FXOPT_EUR_CALL: long 1.5Y EUR/USD call on EUR 400,000 at 1.14, FX volatility 12%.
+- USD_CORP_BOND_5Y: 5Y $1,000,000 corporate bond, 5.0% fixed coupon, 120 bps credit spread.
+- SPX_VANILLA_CALL: long 1,000 1.5Y European calls at 100.
+- SPX_BARRIER_UPOUT: long 1,000 1.5Y up-and-out calls at 95, barrier 135, rebate 2.0.
+- SPX_ASIAN_ARITH: long 1,000 1.5Y arithmetic-average calls at 98.
+- SPX_LOOKBACK_FIXED: long 500 1.5Y fixed-strike lookback calls at 100.
 
-Tasks:
-1. Run 10-business-day overlapping Clean Historical VaR (`include_theta: false`, `mpor_calendar: UnitedStates`) reporting 95% & 99% VaR, 95% & 99% Expected Shortfall, and distribution statistics (mean, median, std dev, worst/best window dates).
-2. Inspect the standalone Risk-Class breakdown (`All` vs `InterestRate` vs `FX` vs `Equity`), highlighting cross-asset diversification between rates, FX, and equity tail shocks.
-3. Inspect the single-factor attribution on the worst loss window (`worst_window_factor_attribution`) to identify which specific discount pillar, FX spot, or equity/vol factor drove the tail event.
-4. Re-run with Dirty P&L (`include_theta: true`, `include_period_cashflows: true`) on a subset or the full book and quantify how 10-day carry/theta shifts the 95% and 99% VaR quantiles relative to Clean P&L.
+Use a 1.5% SPX dividend yield, overlapping 10-business-day windows, the US calendar, and clean P&L (no theta). Report 95% and 99% VaR and expected shortfall.
+```
+
+**Step 2 of 5: Distribution**
+
+```text
+Describe the P&L distribution from that run: mean, median, standard deviation, and the dates of the worst and best windows.
+```
+
+**Step 3 of 5: Risk classes**
+
+```text
+Break the VaR down into interest rates, FX, and equity. How much does diversification between them reduce the total?
+```
+
+**Step 4 of 5: Worst window**
+
+```text
+Look at the worst loss window. Which single market factors drove it, and how much did each contribute?
+```
+
+**Step 5 of 5: Clean vs. dirty P&L**
+
+```text
+Run the same portfolio again including theta and cashflows during the window (dirty P&L). How much do 10 days of carry move the 95% and 99% VaR compared with the first run?
 ```
 
 ### Why This Works So Well
@@ -229,15 +412,28 @@ Tasks:
 
 ## Prompt 8: Today's Market vs. Three Months Ago
 
-### Prompt
-```text
-Using Rustingale's simulated market data, compare today's market with the market three months ago:
+**Step 1 of 3: Compare the markets**
 
-1. Show the SOFR curve (3M, 2Y, 5Y, 10Y, 30Y), the 10Y Treasury, EUR/USD, the equity index level and 1Y at-the-money vol, and 5Y investment-grade and high-yield CDS spreads on both dates, with the change.
-2. Price a new 5Y $10M payer swap with a 4.75% fixed rate on each date, starting two US business days after the market date, and report NPV and fair rate.
-3. Summarise in three sentences what moved most and how it affected the swap.
+```text
+Using Rustingale's simulated market data, compare today's market with the market three months ago. Show both dates and the change for:
+- The SOFR curve at 3M, 2Y, 5Y, 10Y, and 30Y.
+- The 10Y Treasury yield and EUR/USD.
+- The equity index level and its 1Y at-the-money vol.
+- 5Y investment-grade and high-yield CDS spreads.
 
 State the market dates used, and that the data is simulated.
+```
+
+**Step 2 of 3: Price a swap on both dates**
+
+```text
+Price a new 5Y $10M payer swap with a 4.75% fixed rate on each of those dates, starting two US business days after the market date. Report NPV and fair rate.
+```
+
+**Step 3 of 3: Explain**
+
+```text
+In three sentences, what moved most between the two dates, and how did it affect the swap?
 ```
 
 ### Why This Works So Well
@@ -249,16 +445,34 @@ State the market dates used, and that the data is simulated.
 
 ## Prompt 9: Today's Volatility & Credit Desk Brief
 
-### Prompt
+**Step 1 of 5: Caplet volatilities**
+
 ```text
-Using Rustingale's simulated market data for today:
+Using Rustingale's simulated market data for today, bootstrap the SOFR curve and strip caplet volatilities from the cap/floor surface. Show them in a table, and state that the data is simulated.
+```
 
-1. Bootstrap the SOFR curve and strip caplet volatilities from the cap/floor surface.
-2. Evaluate the swaption vol cube at 1Yx5Y and 5Yx10Y, at the money and 100 bps either side.
-3. Calibrate an Andreasen-Huge surface to the equity index option chain, and report the fit and the 1Y skew between the 90% and 110% strikes.
-4. Bootstrap the investment-grade and high-yield credit curves and compare 5Y survival probabilities.
+**Step 2 of 5: Swaption smile**
 
-Present one table per section, and state that the data is simulated.
+```text
+Evaluate today's swaption vol cube at 1Yx5Y and 5Yx10Y, at the money and 100 bps either side.
+```
+
+**Step 3 of 5: Equity skew**
+
+```text
+Calibrate an Andreasen-Huge surface to today's equity index option chain. Report the fit and the 1Y skew between the 90% and 110% strikes.
+```
+
+**Step 4 of 5: Credit**
+
+```text
+Bootstrap today's investment-grade and high-yield credit curves and compare 5Y survival probabilities.
+```
+
+**Step 5 of 5: Desk brief**
+
+```text
+Turn the results above into a one-page desk brief with one short table per section.
 ```
 
 ### Why This Works So Well
@@ -270,18 +484,27 @@ Present one table per section, and state that the data is simulated.
 
 ## Prompt 10: Historical VaR as of Today and a Past Date
 
-### Prompt
+**Step 1 of 3: VaR as of today**
+
 ```text
 Using Rustingale's simulated market history, run a 10-day historical VaR in USD as of today for this portfolio:
 - A $10M payer swap at 4.75%, maturing five years from today.
 - A forward to buy EUR 5M at 1.10, maturing one year from today.
 - Long 20,000 one-year calls on the equity index (SPX), struck at 125.
 
-1. Report 95% and 99% VaR, 99% expected shortfall, and the split by risk class.
-2. Identify the worst 10-day window and the factor that drove it.
-3. Run the same portfolio as of 30 June 2026, using the history that ends on that date, and explain the difference.
+Report 95% and 99% VaR, 99% expected shortfall, and the split by risk class. State that the data is simulated.
+```
 
-State that the data is simulated.
+**Step 2 of 3: Worst window**
+
+```text
+What was the worst 10-day window, and which factor drove it?
+```
+
+**Step 3 of 3: VaR as of a past date**
+
+```text
+Run the same portfolio, with the same maturity dates, as of 30 June 2026, using the history that ends on that date. Explain why the result differs from today's.
 ```
 
 ### Why This Works So Well
@@ -291,18 +514,32 @@ State that the data is simulated.
 
 ---
 
-## Prompt 11: 10,000 Monte Carlo Paths, Charted and Downloadable
+## Prompt 11: 10,000 Monte Carlo Paths in a Chat Chart
 
-### Prompt
+**Step 1 of 4: Simulate**
+
 ```text
-Using Rustingale's simulated market data for today, take the equity index spot, rate, dividend yield, and Heston parameters from the equity volatility dataset, then:
+Using Rustingale's simulated market data for today, take the equity index spot, rate, dividend yield, and Heston parameters from the equity volatility dataset. Simulate 10,000 one-year daily price paths under Heston.
 
-1. Simulate 10,000 one-year daily paths under Heston, and again under Black-Scholes with the 1Y at-the-money vol.
-2. Draw a fan chart of the Heston percentile bands with a few sample paths on top.
-3. Compare the 1st and 99th percentiles of the two models at one year and explain the difference.
-4. Give me the download links for the full Heston path set.
+Show the mean at one year next to the theoretical forward, and state that the data is simulated.
+```
 
-State that the data is simulated.
+**Step 2 of 4: Draw the fan chart**
+
+```text
+Draw a fan chart of the Heston result: shade the percentile bands, draw the median as a line, and put a few of the sample paths on top.
+```
+
+**Step 3 of 4: Compare with Black-Scholes**
+
+```text
+Simulate the same number of paths under Black-Scholes with the 1Y at-the-money vol. Plot the 1st, 50th, and 99th percentiles of both models on one chart, and explain the difference in the tails.
+```
+
+**Step 4 of 4: Get the full data**
+
+```text
+Give me the download links for all 10,000 Heston paths, with the number of rows and columns and the file size.
 ```
 
 ### Why This Works So Well
@@ -310,7 +547,135 @@ State that the data is simulated.
 - **Expected Rustingale Tool Chain:** `get_market_data` → `simulate_paths` (once per model).
 - **Quant & Analytical Highlights:** The bands use all 10,000 paths, but the model only sees about 1,400 numbers. The full set (about 10 MB in binary) goes straight from the server to the browser or front end.
 
-### Using the Full Path Set in a Front End
+---
+
+## Prompt 12: Interactive Chart from the Downloaded Paths
+
+> **Needs a client that can run code and reach the server**, such as Claude Code. Code run by a web chat app usually cannot reach a server on `localhost`, and may be blocked from other addresses too. Use Prompt 11 there.
+
+**Step 1 of 4: Simulate and get the link**
+
+```text
+Using Rustingale's simulated equity index data for today, simulate 10,000 one-year daily paths under Heston with the dataset's own parameters. Give me the binary download link, its size, and its rows and columns.
+```
+
+**Step 2 of 4: Download and check**
+
+```text
+Download the binary file. It holds little-endian 32-bit floats, one row per path, with no header. Check that its size matches, then compute from all the paths:
+- The share of paths that end below today's price.
+- The median and the 95th percentile of the largest peak-to-trough fall along each path.
+```
+
+**Step 3 of 4: Build an interactive page**
+
+```text
+Build one self-contained HTML page that fetches the binary link when it opens and shows:
+- 500 of the paths drawn on a canvas, with the 5th, 50th, and 95th percentile lines on top.
+- A histogram of the prices at one year, using all 10,000 paths.
+- A slider that moves the histogram to any earlier day.
+
+Show a clear message if the download fails.
+```
+
+**Step 4 of 4: Try another seed**
+
+```text
+Change only the seed in the download link to 7 and load it into the same page. How much do the 1st, 50th, and 99th percentiles at one year change, and what does that say about the simulation error?
+```
+
+### Why This Works So Well
+- **Datasets Used:** `equity_vol_surface`.
+- **Expected Rustingale Tool Chain:** `get_market_data` → `simulate_paths`, then the client downloads `/download/paths.bin` itself.
+- **Quant & Analytical Highlights:** The largest fall along a path cannot be worked out from percentile bands, so this needs the full set. All 2.53 million prices go straight from the server to the page, and changing the seed in the link gives a new set without another tool call.
+
+---
+
+## Prompt 13: EUR/USD Paths and the Chance of Touching a Level
+
+> **Needs a client that can run code and reach the server**, such as Claude Code. Code run by a web chat app usually cannot reach a server on `localhost`, and may be blocked from other addresses too. Use Prompt 11 there.
+
+**Step 1 of 4: Simulate EUR/USD**
+
+```text
+Using Rustingale's simulated market data for today, simulate 10,000 one-year daily EUR/USD paths under Black-Scholes. Use the EUR/USD spot and vol from the FX dataset. Bootstrap the SOFR and EUR curves, and use their 1Y zero rates as the rate and the dividend yield.
+
+Draw the percentile bands, and state that the data is simulated.
+```
+
+**Step 2 of 4: Touching a level vs. ending beyond it**
+
+```text
+Download the CSV with all the paths. Its first row holds the times in years, and each later row is one path. For the levels 1.00, 1.05, 1.15, and 1.20, compare:
+- The share of paths that touch the level at any time in the year.
+- The share of paths that end the year beyond it.
+```
+
+**Step 3 of 4: Chart it**
+
+```text
+Draw a bar chart of those two probabilities for each level. In two sentences, why does this matter when choosing a stop-loss or a barrier?
+```
+
+**Step 4 of 4: A small file for a spreadsheet**
+
+```text
+Simulate EUR/USD again with the same inputs but only 200 paths and 12 monthly steps, and give me the CSV link so I can open it in a spreadsheet.
+```
+
+### Why This Works So Well
+- **Datasets Used:** `fx_rates`, `sofr_curve`, `eur_curve`.
+- **Expected Rustingale Tool Chain:** `get_market_data` → `bootstrap_yield_curve` (USD and EUR) → `simulate_paths`, then the client downloads `/download/paths.csv`.
+- **Quant & Analytical Highlights:** A level is touched far more often than it is finished beyond. With the market of 18 December 2026, about 49% of paths touch 1.05 but only 23% end the year below it.
+
+---
+
+## Prompt 14: Price Options from the Paths and Check the Engines
+
+> **Needs a client that can run code and reach the server**, such as Claude Code. Code run by a web chat app usually cannot reach a server on `localhost`, and may be blocked from other addresses too. Use Prompt 11 there.
+
+**Step 1 of 5: Simulate**
+
+```text
+Using Rustingale's simulated equity index data for today, simulate 10,000 one-year paths with 252 steps under Black-Scholes, using the 1Y at-the-money vol. Give me the download links.
+```
+
+**Step 2 of 5: Price options from the paths**
+
+```text
+Download all the paths and use them to price these 1Y calls, each struck at today's spot. Discount at the dataset's rate and give a standard error for each:
+- A European call.
+- An arithmetic Asian call averaging 12 monthly prices (every 21st step).
+- An up-and-out call with its barrier at 120% of spot, checked at every step.
+```
+
+**Step 3 of 5: Check against the pricing engines**
+
+```text
+Price the same three options with Rustingale's own pricing tools, and compare them with the path-based prices in a table. Express each difference in standard errors.
+```
+
+**Step 4 of 5: Explain the barrier gap**
+
+```text
+The pricing tool watches the barrier continuously, but the paths only check it once a day. Reprice the up-and-out call with the barrier moved up by a factor of exp(0.5826 * vol * sqrt(1/252)). Does that explain the gap?
+```
+
+**Step 5 of 5: Chart the knock-outs**
+
+```text
+Plot 100 of the paths with the barrier as a horizontal line. Colour the paths that were knocked out differently from those that survived, and give the share knocked out across all 10,000.
+```
+
+### Why This Works So Well
+- **Datasets Used:** `equity_vol_surface`.
+- **Expected Rustingale Tool Chain:** `get_market_data` → `simulate_paths` → download → `price_vanilla_option` → `price_exotic_option` (Asian, barrier, and shifted barrier).
+- **Quant & Analytical Highlights:** Two independent routes to the same prices. With the market of 18 December 2026, the paths gave 11.41 ± 0.17 for the European call (engine: 11.53) and 6.80 ± 0.10 for the Asian (engine: 6.91). The up-and-out call came to 1.49 ± 0.04 against 1.36 with a continuously watched barrier, and 1.54 once the barrier was shifted for daily checks.
+
+---
+
+## Using the Full Path Set in a Front End
+
 
 `simulate_paths` returns `download.csv_url` and `download.binary_url`. The binary file is the faster one to plot: little-endian 32-bit floats, one row per path, `columns` values per row.
 
