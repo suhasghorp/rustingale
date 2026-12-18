@@ -119,7 +119,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     set_public_base_url(&public_url.unwrap_or_else(|| format!("http://localhost:{port}")));
 
-    let config = HttpConfig::from_env();
+    let config = HttpConfig::from_env()?;
     let mode_label = config.tool_mode.as_str();
     let host = env::var("HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
     let addr: SocketAddr = format!("{host}:{port}").parse()?;

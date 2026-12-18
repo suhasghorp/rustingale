@@ -317,9 +317,9 @@ Deployed on 2026-12-18 with [`tools/rustingale-mcp/deploy/azure.sh`](tools/rusti
 ### Topology
 ```text
 [MCP Client (Claude Code / Codex / Gemini / Custom Agent)]
-       │  HTTPS + X-Internal-Gateway-Secret
+       │  HTTPS + Authorization: Bearer <key>
        ▼
-[Azure Container Apps (Consumption Plan)]  ──► Checks the secret, rate-limits, scales 0..1
+[Azure Container Apps (Consumption Plan)]  ──► Checks the key, applies its limits, scales 0..1
        │  pulls the image
        ▼
 [ghcr.io (public image, tagged by commit)]
@@ -329,8 +329,8 @@ Deployed on 2026-12-18 with [`tools/rustingale-mcp/deploy/azure.sh`](tools/rusti
 | Original plan | Deployed | Reason |
 | :--- | :--- | :--- |
 | API Management (Consumption) in front | Clients call the Container App directly | The planned `rate-limit-by-key` and `quota-by-key` policies are not listed as available in the Consumption tier ([rate limit](https://learn.microsoft.com/en-us/azure/api-management/rate-limit-by-key-policy), [quota](https://learn.microsoft.com/en-us/azure/api-management/quota-by-key-policy)). The server already checks a secret and limits requests |
-| APIM injects the secret | Each client sends the secret | No gateway |
-| One API key per client, monthly quotas | One shared secret, 120 requests/minute per client address | Enough for personal use |
+| APIM injects the secret | Each client sends its own key | No gateway |
+| One API key per client, monthly quotas | The same, checked by the server: 30 requests/minute and 500 calculations/day by default | No API Management needed |
 | 0.25 vCPU, 0.5 GiB | 0.5 vCPU, 1 GiB | Tested with four maximum-size path downloads at once |
 | 0 to 3 replicas | 0 to 1 replica | Curve IDs are cached in memory and not shared between replicas |
 | Azure Monitor logs | Live log streaming only | Avoids a Log Analytics workspace |
@@ -340,15 +340,15 @@ Deployed on 2026-12-18 with [`tools/rustingale-mcp/deploy/azure.sh`](tools/rusti
 | :--- | :--- | :--- | :--- |
 | **Azure Container Apps** | Consumption (`0.5 vCPU`, `1 GiB`, `minReplicas: 0`, `maxReplicas: 1`) | Pure-Rust `rustingale-mcp` binary | **$0.00** within the free grant (180k vCPU-sec, 360k GiB-sec, 2M requests: about 100 running hours); then MSDN credit |
 | **Container Registry** | `ghcr.io` | Hosts the public image | **$0.00** |
+| **Azure Files** | Standard LRS, 1 GiB share | Daily usage counts | Very small |
 
 **MSDN credit protection:** keep the MSDN spending limit enabled. Azure budget alerts at 50% and 80% are still to be set up.
 
 ### Known Limits
-* The secret is shared, so access cannot be revoked or metered for one client.
+* The owner creates keys with `keys.sh` and hands them out; there is no self-service. Each change restarts the server.
 * Scale-to-zero clears cached curve IDs; clients must bootstrap again or use inline `CurveInput` variants.
-* `simulate_paths` download links need the secret header, so they do not open in a browser.
-* Clients that can send only `Authorization: Bearer` (such as the Claude API MCP connector) cannot connect.
+* `simulate_paths` download links need the key, so they do not open in a browser.
 
 ### If the Server Is Opened to More Users
-* Accept `Authorization: Bearer <key>` as well, with one named key per client, so that keys can be revoked separately.
+* Add a self-service page where users sign in with an email address (Microsoft Entra External ID) and create their own keys. Keys would then move from the Container Apps secret to a database, so that changes need no restart.
 * Add API Management only if quotas, self-service keys, or a developer portal are needed. On the Consumption tier, check each policy's supported tiers first; `rate-limit-by-key` and `quota-by-key` need a higher, paid tier.

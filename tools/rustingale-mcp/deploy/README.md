@@ -2,17 +2,20 @@
 
 [`azure.sh`](azure.sh) runs the server on Azure Container Apps (Consumption plan) and checks the
 result with [`smoke-test.sh`](smoke-test.sh). The same command creates the app and updates it.
+[`keys.sh`](keys.sh) gives each user or agent their own key.
 
 ```text
-MCP client ── HTTPS + X-Internal-Gateway-Secret ──► Azure Container Apps ──► rustingale-mcp
-                                                        │ pulls the image
-                                                        ▼
-                                                  ghcr.io (public)
+MCP client ── HTTPS + Authorization: Bearer <key> ──► Azure Container Apps ──► rustingale-mcp
+                                                         │                  │
+                                          pulls the image│                  │daily usage counts
+                                                         ▼                  ▼
+                                                 ghcr.io (public)      Azure file share
 ```
 
 - [Deploy for the first time](#deploy-for-the-first-time)
 - [Day-to-day operations](#day-to-day-operations)
-- [Manage the secret](#manage-the-secret)
+- [Give users access](#give-users-access)
+- [The gateway secret](#the-gateway-secret)
 - [Connect a client](#connect-a-client)
 - [Troubleshooting](#troubleshooting)
 
@@ -20,9 +23,9 @@ MCP client ── HTTPS + X-Internal-Gateway-Secret ──► Azure Container Ap
 
 ### 1. Install the tools
 
-You need Docker (running), `git`, `openssl`, `curl`, the [GitHub CLI](https://cli.github.com) and
+You need Docker (running), `git`, `openssl`, `curl`, `jq`, the [GitHub CLI](https://cli.github.com) and
 the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli). The Azure CLI includes
-the `containerapp` commands; no extension is needed. The script builds an `amd64` image on Linux.
+the `containerapp` commands; no extension is needed. It downloads its Bicep compiler when first used. The script builds an `amd64` image on Linux.
 
 ### 2. Sign in
 
@@ -64,8 +67,19 @@ The image holds the compiled server and its simulated data, not the secret.
 tools/rustingale-mcp/deploy/azure.sh
 ```
 
-This run creates the resource group, the Container Apps environment and the app, then tests the live
-server. It ends with the server's address and a command that adds it to Claude Code.
+This run creates the resource group, the Container Apps environment, a storage account and the app
+(see [`app.bicep`](app.bicep)), then tests the live server and prints its address.
+
+To see what a later run would change in the app and its storage, use `WHAT_IF=1`. It still builds and
+uploads the image.
+
+### 7. Create a key for each user
+
+```bash
+tools/rustingale-mcp/deploy/keys.sh add alice@example.com
+```
+
+See [Give users access](#give-users-access).
 
 ### Settings
 
@@ -80,14 +94,15 @@ Set these environment variables to change the defaults. Use the same values on e
 | `IMAGE_REPO` | `ghcr.io/suhasghorp/rustingale-mcp` |
 | `SECRET_FILE` | `~/.config/rustingale-mcp/gateway-secret` |
 
-The script fixes these values; edit it to change them:
+These values are set in [`app.bicep`](app.bicep):
 
 | Setting | Value | Reason |
 | :--- | :--- | :--- |
 | Size | 0.5 vCPU, 1 GiB | Handles four maximum-size path downloads at once |
 | Replicas | 0 to 1 | Curve IDs are held in memory, so a second replica would not know them. Also limits cost |
 | `MCP_MAX_CONCURRENT_JOBS` | 2 | Fits half a CPU |
-| `MCP_RATE_LIMIT_RPM` | 120 | Per client address |
+| `MCP_RATE_LIMIT_RPM` | 120 | Per client address, on top of the limits of each key |
+| `MCP_USAGE_FILE` | `/data/usage.json` | Daily counts, on a file share so that they survive restarts |
 | `MCP_ALLOWED_HOSTS` | the app's host name | Requests for any other host get `403` |
 | `MCP_PUBLIC_BASE_URL` | the app's address | `simulate_paths` download links start with it |
 
@@ -96,7 +111,11 @@ The script fixes these values; edit it to change them:
 Each subscription gets 180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million requests free per
 month. At this size that is about 100 running hours. The app stops after about 5 minutes without
 requests. On an MSDN subscription, keep the spending limit on: Azure then suspends services when the
-monthly credit is used up instead of billing you.
+monthly credit is used up instead of billing you. The 1 GiB file share holds one small file and should
+cost very little.
+
+Azure charges for the time the server runs, not for each call. Call limits share the server fairly;
+the single replica is what caps the cost.
 
 ## Day-to-day operations
 
@@ -119,16 +138,62 @@ az containerapp update -g rustingale-mcp -n rustingale-mcp \
 az group delete --name rustingale-mcp
 ```
 
-## Manage the secret
+## Give users access
 
-Every request except `/healthz` must carry this header, or it gets `401`:
+Every request except `/healthz` needs a key, or it gets `401`:
+
+```text
+Authorization: Bearer <key>
+```
+
+You create a key for each person or agent and send it to them. There is no sign-up page.
+
+```bash
+cd tools/rustingale-mcp/deploy
+./keys.sh add alice@example.com                                   # default limits
+./keys.sh add bob@example.com --per-minute 60 --per-day 2000
+./keys.sh list
+./keys.sh replace alice@example.com     # new key, same limits: for a lost or leaked key
+./keys.sh revoke bob@example.com
+```
+
+`add` and `replace` print the key once. Azure stores only its hash, so a lost key has to be replaced.
+Send it through a password manager share or a one-time secret link, not plain email or chat. The name
+does not have to be an email address; `alice-laptop` or `nightly-report` also work, and each name has
+its own limits.
+
+**Each change restarts the server**, which clears cached curve IDs for everyone. The old key stops
+working when the new revision has taken over. Do not run `keys.sh` twice at the same time or during
+`azure.sh`: one change could overwrite the other.
+
+### Limits
+
+| Limit | Default | Counts |
+| :--- | :--- | :--- |
+| Per minute | 30 | Every request, including connecting and listing tools |
+| Per day (UTC) | 500 | Calculations: every tool call except `search_tools` and `describe_tool`, and downloads. Failed calls count too |
+| Running at once | 1 | Calculations. Further ones wait their turn |
+
+Over a limit, the server answers `429` with a message and a `Retry-After` header. Replacing a key does
+not reset the day's count.
+
+### Personal data
+
+User names appear in the Container Apps secret, in the server's live logs and in the usage file, which
+holds only the current day. Revoking a key removes the name from the secret; the usage file drops it
+at the first calculation of the next day.
+
+## The gateway secret
+
+The first deployment also creates one secret for you, the owner. It is sent in a different header, and
+the limits per user do not apply to it:
 
 ```text
 X-Internal-Gateway-Secret: <secret>
 ```
 
-There is one secret, shared by all clients. It cannot be revoked for a single client, and it does not
-tell you who made a call. Share it only with people and agents you trust equally.
+`smoke-test.sh` uses it. Keep it to yourself and give others keys instead: it cannot be revoked for
+one person, and the logs do not show who used it.
 
 ### Where it is stored
 
@@ -136,32 +201,6 @@ tell you who made a call. Share it only with people and agents you trust equally
 | :--- | :--- |
 | `~/.config/rustingale-mcp/gateway-secret` | Created by the first deployment, readable only by you |
 | Container Apps secret `gateway-secret` | Passed to the server as `MCP_GATEWAY_SECRET` |
-| Each client | See [Connect a client](#connect-a-client) |
-
-### Rules
-
-- Never commit the secret. Put a variable name in shared config files, not the value.
-- Do not paste it into a prompt. Agents need it in their connection settings, not in the chat.
-- Prefer a file or an environment variable to a command-line argument, which other users of the
-  computer can see in the process list.
-
-### Make it available to clients
-
-The examples below read two environment variables. For the current shell:
-
-```bash
-export RUSTINGALE_MCP_URL="https://<your app's address>/mcp"
-export RUSTINGALE_MCP_SECRET="$(cat ~/.config/rustingale-mcp/gateway-secret)"
-```
-
-Put the same lines in your shell profile to set them for every new terminal. The profile then holds
-only the file's path. Programs started from the desktop may not read your shell profile; start them
-from a terminal, or use the header file described under
-[Claude Desktop, Cursor and other stdio clients](#claude-desktop-cursor-and-other-stdio-clients).
-
-For agents that run elsewhere, put the value in that platform's secret store (GitHub Actions secrets,
-Azure Key Vault, Kubernetes secrets and so on) and expose it to the agent as
-`RUSTINGALE_MCP_SECRET`.
 
 ### Use another computer
 
@@ -174,26 +213,42 @@ mkdir -p ~/.config/rustingale-mcp
 ```
 
 **Do this before running `azure.sh` on that computer.** Without the file, the script creates a new
-secret and every existing client stops working.
+secret and clients that use the old one stop working. API keys are not affected.
 
 ### Change the secret
 
-Do this if it leaks, or when someone should lose access:
+Do this if it leaks:
 
 ```bash
 rm ~/.config/rustingale-mcp/gateway-secret
 tools/rustingale-mcp/deploy/azure.sh
 ```
 
-The old secret stops working when the new version starts. There is no overlap period, so update every
-client straight away: restart those that read the environment variable, and rewrite header files.
+The old secret stops working when the new version starts.
 
 ## Connect a client
 
 Replace `<address>` with your app's address. The server uses the Streamable HTTP transport at
 `/mcp`.
 
-| Client | Where the secret goes | Checked |
+Most examples read the key from an environment variable. Save the key in a file that only you can
+read, and load it in your shell profile (`~/.bashrc` or `~/.zshrc`):
+
+```bash
+mkdir -p ~/.config/rustingale-mcp
+(umask 077; read -rsp 'Key: ' key && printf '%s\n' "$key" > ~/.config/rustingale-mcp/key)
+echo 'export RUSTINGALE_MCP_KEY="$(cat ~/.config/rustingale-mcp/key)"' >> ~/.bashrc
+```
+
+Open a new terminal and start the client from it. Programs started from the desktop may not read your
+shell profile; for those, use the header file under
+[Claude Desktop, Cursor and other stdio clients](#claude-desktop-cursor-and-other-stdio-clients).
+
+- Never commit a key or paste it into a prompt. Put the variable's name in shared config files.
+- For agents that run elsewhere, keep the key in that platform's secret store (GitHub Actions secrets,
+  Azure Key Vault, Kubernetes secrets) and expose it as `RUSTINGALE_MCP_KEY`.
+
+| Client | Where the key goes | Checked |
 | :--- | :--- | :--- |
 | [Claude Code](#claude-code) | Environment variable | Vendor docs |
 | [Codex CLI](#codex-cli) | Environment variable | Vendor docs |
@@ -202,18 +257,18 @@ Replace `<address>` with your app's address. The server uses the Streamable HTTP
 | [Claude Desktop, Cursor, other stdio clients](#claude-desktop-cursor-and-other-stdio-clients) | Header file | `mcp-remote` 0.19.0 run against this server |
 | [Python MCP SDK](#python-mcp-sdk) | Environment variable | `mcp` 2.3.0 run against this server |
 | [OpenAI Agents SDK](#openai-agents-sdk) | Environment variable | `openai-agents` 0.28.0 run against this server |
-| [claude.ai connectors](#clients-that-cannot-send-this-header) | Needs an approved header name | Not tested |
-| [Claude API MCP connector](#clients-that-cannot-send-this-header) | Not supported | Vendor docs |
+| [Claude API MCP connector](#claude-api-mcp-connector) | `authorization_token` in the request | Vendor docs |
+| [claude.ai connectors](#claudeai-connectors) | "API key" sign-in | Not tested |
 
 ### Claude Code
 
 ```bash
 claude mcp add --transport http rustingale-azure https://<address>/mcp \
-  --header 'X-Internal-Gateway-Secret: ${RUSTINGALE_MCP_SECRET}'
+  --header 'Authorization: Bearer ${RUSTINGALE_MCP_KEY}'
 ```
 
 The single quotes matter: they store the variable's name instead of its value. If the variable is not
-set when Claude Code starts, it sends the text `${RUSTINGALE_MCP_SECRET}` and the server answers
+set when Claude Code starts, it sends the text `${RUSTINGALE_MCP_KEY}` and the server answers
 `401`.
 
 ### Codex CLI
@@ -223,7 +278,7 @@ set when Claude Code starts, it sends the text `${RUSTINGALE_MCP_SECRET}` and th
 ```toml
 [mcp_servers.rustingale]
 url = "https://<address>/mcp"
-env_http_headers = { "X-Internal-Gateway-Secret" = "RUSTINGALE_MCP_SECRET" }
+bearer_token_env_var = "RUSTINGALE_MCP_KEY"
 ```
 
 ### Gemini CLI
@@ -235,7 +290,7 @@ env_http_headers = { "X-Internal-Gateway-Secret" = "RUSTINGALE_MCP_SECRET" }
   "mcpServers": {
     "rustingale": {
       "httpUrl": "https://<address>/mcp",
-      "headers": { "X-Internal-Gateway-Secret": "${RUSTINGALE_MCP_SECRET}" }
+      "headers": { "Authorization": "Bearer ${RUSTINGALE_MCP_KEY}" }
     }
   }
 }
@@ -251,26 +306,26 @@ For Copilot, in `~/.copilot/mcp-config.json` or a workspace `.mcp.json`:
     "rustingale": {
       "type": "http",
       "url": "https://<address>/mcp",
-      "headers": { "X-Internal-Gateway-Secret": "${RUSTINGALE_MCP_SECRET}" },
+      "headers": { "Authorization": "Bearer ${RUSTINGALE_MCP_KEY}" },
       "tools": ["*"]
     }
   }
 }
 ```
 
-VS Code's own `.vscode/mcp.json` can ask for the secret instead. This does not work with the Copilot
+VS Code's own `.vscode/mcp.json` can ask for the key instead. This does not work with the Copilot
 harness, and VS Code's docs say the Local harness that supports it will be removed in February 2027:
 
 ```json
 {
   "inputs": [
-    { "type": "promptString", "id": "rustingale-secret", "description": "Rustingale MCP secret", "password": true }
+    { "type": "promptString", "id": "rustingale-key", "description": "Rustingale MCP key", "password": true }
   ],
   "servers": {
     "rustingale": {
       "type": "http",
       "url": "https://<address>/mcp",
-      "headers": { "X-Internal-Gateway-Secret": "${input:rustingale-secret}" }
+      "headers": { "Authorization": "Bearer ${input:rustingale-key}" }
     }
   }
 }
@@ -279,12 +334,12 @@ harness, and VS Code's docs say the Local harness that supports it will be remov
 ### Claude Desktop, Cursor and other stdio clients
 
 [`mcp-remote`](https://github.com/punkpeye/mcp-remote) is a third-party program that connects clients
-that start a local command to a remote server. It needs Node.js, and it handles your secret, so the
+that start a local command to a remote server. It needs Node.js, and it handles your key, so the
 version is pinned. Write the header to a file:
 
 ```bash
-(umask 077; printf 'X-Internal-Gateway-Secret: %s\n' \
-  "$(cat ~/.config/rustingale-mcp/gateway-secret)" > ~/.config/rustingale-mcp/headers.txt)
+(umask 077; printf 'Authorization: Bearer %s\n' \
+  "$(cat ~/.config/rustingale-mcp/key)" > ~/.config/rustingale-mcp/headers.txt)
 ```
 
 Then add this to the client's MCP config (Claude Desktop: `claude_desktop_config.json`; Cursor:
@@ -322,10 +377,10 @@ from mcp.client.streamable_http import streamable_http_client
 
 
 async def main():
-    headers = {"X-Internal-Gateway-Secret": os.environ["RUSTINGALE_MCP_SECRET"]}
+    headers = {"Authorization": f"Bearer {os.environ['RUSTINGALE_MCP_KEY']}"}
     async with httpx2.AsyncClient(headers=headers, timeout=120) as http:
         async with streamable_http_client(
-            os.environ["RUSTINGALE_MCP_URL"], http_client=http
+            "https://<address>/mcp", http_client=http
         ) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
@@ -345,36 +400,41 @@ from agents.mcp import MCPServerStreamableHttp
 server = MCPServerStreamableHttp(
     name="rustingale",
     params={
-        "url": os.environ["RUSTINGALE_MCP_URL"],
-        "headers": {"X-Internal-Gateway-Secret": os.environ["RUSTINGALE_MCP_SECRET"]},
+        "url": "https://<address>/mcp",
+        "headers": {"Authorization": f"Bearer {os.environ['RUSTINGALE_MCP_KEY']}"},
         "timeout": 120,
     },
 )
 # Use it with "async with server:" and pass it to Agent(mcp_servers=[server]).
 ```
 
-### Clients that cannot send this header
+### Claude API MCP connector
 
-- **claude.ai connectors** can send an API key in a custom header, but only under a name that
-  Anthropic has approved. If adding the connector fails with that error, ask their support to approve
-  `X-Internal-Gateway-Secret`.
-- **The Claude API MCP connector** documents only `authorization_token`, not custom headers.
+Put the key in the server's `authorization_token`; the API sends it as a bearer token:
 
-Supporting these would mean changing the server to also accept `Authorization: Bearer <secret>`.
+```json
+{ "type": "url", "url": "https://<address>/mcp", "name": "rustingale", "authorization_token": "<key>" }
+```
+
+### claude.ai connectors
+
+Add a custom connector, choose **API key** and paste the key. It must be sent as
+`Authorization: Bearer <key>`. This has not been tested.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | :--- | :--- |
-| `401` | The header is missing or wrong. Check that the client can see `RUSTINGALE_MCP_SECRET`, and that the secret was not changed |
+| `401` | The key is missing, wrong, replaced or revoked. Check that the client can see `RUSTINGALE_MCP_KEY` |
 | `403` | The request used a host name other than the app's own |
-| `429` | More than 120 requests a minute. Wait, or raise `MCP_RATE_LIMIT_RPM` |
+| `429` | Over a limit; the message says which, except for the 120 requests a minute per address. Wait, or create the key again with higher limits |
+| The app does not start after a change to the keys | The key list is invalid. The log says why |
 | First call is slow or times out | The app was stopped and is starting. Try again |
 | A curve ID is not found | The app restarted, or the curve is over 30 minutes old. Bootstrap it again |
 | A download link gives `401` in a browser | Browsers do not send the header. Use `curl` as below |
 | `az login` is refused or shows the wrong subscription | Sign in with `az login --tenant <tenant ID>`, then `az account set` |
 
-Download a `simulate_paths` file without putting the secret in the process list (the header file is
+Download a `simulate_paths` file without putting the key in the process list (the header file is
 the one made for `mcp-remote`):
 
 ```bash

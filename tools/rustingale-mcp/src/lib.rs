@@ -1,5 +1,6 @@
 //! Pure-Rust QuantLib (`rustingale`) MCP server library.
 
+pub mod access;
 pub mod cache;
 pub mod download;
 pub mod http;

@@ -115,6 +115,7 @@ async fn healthz_and_gateway_secret_guard() {
         rate_limit_rpm: None,
         allowed_hosts: Some(vec!["*".to_string()]),
         tool_mode: ToolExposureMode::All,
+        ..HttpConfig::default()
     });
 
     let health_req = Request::builder()
@@ -167,6 +168,7 @@ async fn all_eight_tools_enforce_input_and_output_json_schemas() {
         rate_limit_rpm: None,
         allowed_hosts: Some(vec!["*".to_string()]),
         tool_mode: ToolExposureMode::All,
+        ..HttpConfig::default()
     });
 
     // 1. Initialize handshake
@@ -527,6 +529,7 @@ async fn lazy_mode_minimizes_tools_list_and_chains_search_describe_execute() {
         rate_limit_rpm: None,
         allowed_hosts: Some(vec!["*".to_string()]),
         tool_mode: ToolExposureMode::default(),
+        ..HttpConfig::default()
     });
 
     let list_req = json!({
@@ -756,6 +759,7 @@ async fn hybrid_mode_exposes_core_four_plus_meta_tools() {
         rate_limit_rpm: None,
         allowed_hosts: Some(vec!["*".to_string()]),
         tool_mode: ToolExposureMode::All,
+        ..HttpConfig::default()
     });
 
     let (status, list_resp) = post_mcp_at(
@@ -884,6 +888,7 @@ async fn all_eleven_new_vol_and_option_tools_pass_schema_and_execution_contracts
         rate_limit_rpm: None,
         allowed_hosts: Some(vec!["*".to_string()]),
         tool_mode: ToolExposureMode::default(),
+        ..HttpConfig::default()
     });
 
     // 1. evaluate_smile_section (SABR, No-Arb SABR, SVI, ZABR, Kahale, Calibrate SABR)
@@ -1317,6 +1322,7 @@ async fn market_data_resources_list_read_and_feed_tools_end_to_end() {
         rate_limit_rpm: None,
         allowed_hosts: Some(vec!["*".to_string()]),
         tool_mode: ToolExposureMode::default(),
+        ..HttpConfig::default()
     });
 
     // 1. Initialize advertises resources capability

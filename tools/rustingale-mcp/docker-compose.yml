@@ -13,7 +13,7 @@ services:
       MCP_ALLOWED_HOSTS: "*"
       # Address clients use to reach this server; simulate_paths download links start with it
       MCP_PUBLIC_BASE_URL: "http://localhost:8080"
-      # Leave MCP_GATEWAY_SECRET unset locally; set behind Azure APIM
+      # Leave MCP_GATEWAY_SECRET and MCP_API_KEYS unset locally: the server is then open to everyone
     healthcheck:
       test: ["CMD", "/app/rustingale-mcp", "--healthcheck"]
       interval: 15s
